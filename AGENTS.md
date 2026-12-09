@@ -8,7 +8,8 @@ itself. To *use* video-watch, follow `skills/video-watch/SKILL.md`; to install i
 
 video-watch lets agents that read text and images "watch" videos: a transcript (subtitles or local
 Whisper), an optional non-speech sound map, and timestamped frames, from YouTube, any yt-dlp site
-and local files. Everything runs locally. Read [README.md](README.md),
+and local files. Everything runs locally, except the optional, opt-in Gemini mode (it sends the video
+to Google Gemini through the user's Antigravity CLI, `agy`). Read [README.md](README.md),
 [docs/REFERENCE.md](docs/REFERENCE.md) (the interface) and [docs/DESIGN.md](docs/DESIGN.md) (the
 reasons) before changing behavior.
 
@@ -20,6 +21,7 @@ reasons) before changing behavior.
 | `skills/video-watch/scripts/video_watch.py` | The whole CLI, one file with a PEP 723 header, run with `uv run`. |
 | `skills/video-watch/scripts/sound_events.py` | The sound-map helper (PyTorch, its own PEP 723 header), run as a subprocess. |
 | `tests/test_video_watch.py` | Unit tests (no GPU, no network). |
+| `tests/fake_agy.py` | A stand-in for agy that the Gemini-mode tests run (no network, no account). |
 | `INSTALL.md` | Agent-guided install guide. |
 | `.claude-plugin/` | Claude Code plugin and marketplace manifests. |
 | `.github/` | CI workflow, issue and pull request templates. |
@@ -60,7 +62,10 @@ uv run skills/video-watch/scripts/video_watch.py clean --all
   - the transcript is primary: a sound map that fails becomes a `NOTE:` and never changes `fetch`'s
     exit code; Whisper and the sound model never hold the GPU at the same time;
   - sound labels are acoustic cues, not emotions; no emotion model;
-  - sound-map thresholds change only with a new calibration documented in `docs/DESIGN.md`.
+  - sound-map thresholds change only with a new calibration documented in `docs/DESIGN.md`;
+  - Gemini mode uploads the video, so it stays opt-in (off by default, never a fallback), never
+    passes `--dangerously-skip-permissions`, keeps agy limited to reading files, and deletes every
+    agy conversation it creates (only those ids). Its failures never change `fetch`'s exit code.
 - **Dependencies** belong in the PEP 723 headers. No global installs (`pip install` into system
   Python, `uv tool install`, system package managers) during development. Keep the `av<16` pin,
   the CUDA 12.8 PyTorch index, and the `mlx-whisper<0.5` pin with its `torch` override (the Apple

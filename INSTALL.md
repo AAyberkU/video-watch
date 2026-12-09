@@ -135,6 +135,7 @@ It always exits 0 and prints `KEY: value` lines. What they mean:
 | `ENGINE:` | What `DEVICE:` means on this machine: faster-whisper on CUDA or on the CPU, or mlx-whisper on the Apple GPU. |
 | `MODEL_CACHED:`, `SOUND_MODEL_CACHED:` | Whether the models are already downloaded. |
 | `SOUND_HELPER_READY:` | Whether `setup --sounds on` has prepared the sound map's PyTorch environment. `no` until that setup ran once, also on machines that already have the sound model. |
+| `GEMINI:`, `GEMINI_MODEL:`, `AGY:` | The optional Gemini mode (off by default; it uploads videos to Google) and whether Google's Antigravity CLI (`agy`) is installed. Informational only: not part of the install, and never part of `READY:`. |
 | `RECOMMEND_MODEL:`, `RECOMMEND_DEVICE:`, `RECOMMEND_SOUNDS:` | What the tool suggests for this machine; `RECOMMEND_SOUNDS:` gives its reason in brackets. |
 | `WARN:` | Something to tell the user (for example a missing model, low disk space or tight GPU memory). |
 | `READY:` | `yes` when transcription can run now: a usable device, the model downloaded, ffmpeg and ffprobe found and runnable, an acceptable work folder, and (if the sound map is on) the sound model downloaded, `SOUND_HELPER_READY: yes` and an NVIDIA GPU present. `no` is normal before step 7. |
@@ -377,9 +378,14 @@ light form above and "normal" means `uv run "<skill-dir>/scripts/video_watch.py"
   download size, then the same `setup` with `--yes` (normal).
 - **Switch between GPU and CPU:** the same way with `setup --device auto …` or
   `setup --device cpu --model small …` (CPU mode is slow; explain it as in step 5 (c)).
+- **Turn Gemini mode on or off** (only when the user asks): it sends every fetched video to Google
+  Gemini through the user's own Antigravity CLI (`agy`, signed in with a Google account; the free
+  plan works). Say that plainly, check `AGY:` in `doctor`, then `config set gemini on` or
+  `config set gemini off` (light). Never enable it during the install on your own; the README's
+  "Gemini mode (optional)" section explains it.
 - **Other settings:** `config set KEY VALUE` and `config unset KEY` (light; keys `device`, `model`,
-  `model_dir`, `sounds`, `sound_cache`, `work_dir`; `sounds` accepts on/off, true/false, yes/no,
-  1/0). `config unset` returns a key to its default. A `work_dir` must be a new or empty folder: the
+  `model_dir`, `sounds`, `sound_cache`, `work_dir`, `gemini`, `gemini_model`, `gemini_chunk_minutes`;
+  `sounds` and `gemini` accept on/off, true/false, yes/no, 1/0). `config unset` returns a key to its default. A `work_dir` must be a new or empty folder: the
   tool deletes old work files inside it.
 - **Existing users with the sound map on:** after an update, `doctor` shows
   `SOUND_HELPER_READY: no` and `READY: no` until `setup --sounds on --yes` (normal form) runs once;

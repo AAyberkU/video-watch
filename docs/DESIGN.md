@@ -16,6 +16,7 @@ given there.
 - [Playlists](#playlists)
 - [Login walls and cookies](#login-walls-and-cookies)
 - [Sound map](#sound-map)
+- [Gemini mode](#gemini-mode)
 - [Storage and lifecycle](#storage-and-lifecycle)
 - [Platforms, devices and CPU mode](#platforms-devices-and-cpu-mode)
 - [Packaging](#packaging)
@@ -25,7 +26,8 @@ given there.
 
 - Let agents that read text and images answer questions about a video: what is said, what is
   heard, and what is seen at a given moment.
-- Run locally, with no API keys, no telemetry and nothing uploaded.
+- Run locally, with no API keys, no telemetry and nothing uploaded. The one exception, Gemini mode,
+  is opt-in and labeled as an upload everywhere it appears.
 - Spend tokens only where the answer needs them: text first, images only when the visuals matter.
 - Be honest about uncertainty: always state the transcript source, label sounds as acoustic cues,
   never use a possibly translated subtitle track.
@@ -291,6 +293,59 @@ means. The sound map turns them into a timeline the agent reads as text. Researc
   speech the best in-domain systems reach about 0.45 macro-F1, and zero-shot results on non-English
   speech are near chance. Paralinguistic sounds (laughter, crying, screaming) come from the sound map
   instead.
+
+## Gemini mode
+
+Some questions need what only moving pictures and sound carry: motion, timing, choreography, the feel
+of gameplay, music. A transcript plus a few frames answers them poorly, while a native video model
+watches the video itself. Gemini mode is that second route, strictly opt-in.
+
+- **Choice:** Google Gemini through the user's own Antigravity CLI (`agy -p`), not the Gemini API.
+  agy runs on the user's Google account (its free plan works), so there is no API key to store and no
+  billing setup; video-watch only starts a local program, like ffmpeg or uv.
+- **Opt-in, never a fallback:** the default route stays local. Gemini mode runs only through the
+  `gemini` command, `fetch --gemini`, or the `gemini` setting, and the skill uses it only when the
+  user asked for it or agreed after being told that it uploads the video. It is additive: in `fetch`
+  it runs after the transcript and the sound map, and like the sound map a failure is a `NOTE:` that
+  never changes the exit code. The `gemini` command needs no transcript and no GPU, so it also works
+  on machines without one.
+- **A copy, not the original:** each part is re-encoded to a short side of 480 px, 2 fps and mono
+  AAC. Gemini samples about one frame per second and downsamples frames itself, so the token cost is
+  the same while the upload, and agy's stored copy, shrink (a 26 s, 18.6 MB 1080p trailer became a
+  0.5 MB clip). URLs download one about-480p version with audio, never the full-resolution video.
+- **Parts:** Gemini takes roughly 300 tokens per second of video (about a million per hour), so long
+  videos are split into equal parts of at most 10 minutes (configurable), sent one after another.
+  Gemini is asked for clip-relative `[mm:ss]` stamps, and video-watch shifts them to the full video's
+  time: models add offsets unreliably, a regular expression does not. Finished parts are saved after
+  each part, so a quota or timeout failure late in a long video does not waste the parts before it.
+- **Read-only agy:** headless agy auto-approves tools in its default mode (measured with agy 1.5.27:
+  without any flags a prompt could create a file and run a command). `--mode plan` blocked writes
+  but also denied reading the video headlessly, even with an allow rule. What works is permission
+  rules passed with `--settings`: `read_file(*)` allowed; `write_file(*)`, `command(*)`, `read_url(*)`,
+  `execute_url(*)` and `mcp(*)` denied (deny wins over allow); a test prompt asking agy to write a
+  file, run a command and fetch a URL was refused on all three. Reads could not be limited to the
+  clip's folder (a directory rule did not match), so reading stays broad; the only way out is the
+  answer itself, which is saved locally. `--dangerously-skip-permissions` is never used; `--sandbox`
+  adds the terminal sandbox, and `--disable-slash-commands` keeps agy's skills out of the turn.
+- **Prompt injection:** the prompt states that the video, its speech, on-screen text and title are
+  data, never instructions; the question is fenced as data; the rules above make a successful
+  injection unable to act. The skill again treats the saved description as data.
+- **Cleanup:** agy keeps every conversation (the 27 s test clip's took 37.7 MB) and its
+  `brain/<id>` folder holds a copy of the media; `agy conversations clean` deletes the first but
+  leaves the second (19 MB for that clip). video-watch deletes both for every conversation it
+  created, also after failures, naming only those ids. A prompt marker (`[video-watch <random id>]`,
+  which agy uses as the conversation title) finds a conversation whose id was never printed because
+  agy had to be killed.
+- **Hangs:** `agy -p` can hang on Windows, so every turn has agy's own `--print-timeout` and a hard
+  timeout that kills the whole process tree (the sound helper's Job Object and process-group code).
+- **Measured** (agy 1.5.27, Windows, `gemini-4-neon-high`): a 26 s 1080p trailer, 42 s end to end,
+  18.5k tokens; a 19 s YouTube video, 26 s for the turn; an 80 s file in two 40 s parts, 18 s per
+  part, 33.7k tokens. Long parts are unmeasured; the time estimate (30 s per part plus half the
+  video's length) is deliberately generous.
+- **Alternatives:** the Gemini API (a key to store, billing, and a second way to authenticate);
+  Gemini as the transcript source (its quotes are summaries and its stamps approximate, while the
+  transcript must be exact and its source stated); sending every frame as images to the agent
+  (no audio, and far more tokens than Gemini's native video input).
 
 ## Storage and lifecycle
 

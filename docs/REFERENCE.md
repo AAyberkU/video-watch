@@ -26,6 +26,7 @@ A real `setup` (with downloads) needs the packages; started in the light form, i
 - [Exit codes and errors](#exit-codes-and-errors)
 - [Cache and lifecycle](#cache-and-lifecycle)
 - [Sound map](#sound-map)
+- [Gemini mode (optional)](#gemini-mode-optional)
 - [Frames](#frames)
 - [Playlists](#playlists)
 - [Environment: `doctor`, `setup`, `config`](#environment-doctor-setup-config)
@@ -38,11 +39,12 @@ A real `setup` (with downloads) needs the packages; started in the light form, i
 ## Commands
 
 ```text
-uv run video_watch.py fetch <url-id-or-path> [--whisper] [--lang CODE] [--no-vad] [--model NAME] [--device auto|cuda|metal|cpu] [--sounds | --no-sounds] [--cookies-from-browser BROWSER]
+uv run video_watch.py fetch <url-id-or-path> [--whisper] [--lang CODE] [--no-vad] [--model NAME] [--device auto|cuda|metal|cpu] [--sounds | --no-sounds] [--gemini | --no-gemini] [--cookies-from-browser BROWSER]
 uv run video_watch.py frames <url-id-or-path> --at 1:23,4:56[,...] [--max-frames 200] [--cookies-from-browser BROWSER]
 uv run video_watch.py frames <url-id-or-path> --overview [--interval SECONDS] [--scene-threshold 0.3] [--max-frames 200] [--cookies-from-browser BROWSER]
 uv run video_watch.py frames <url-id-or-path> --range 1:00-1:10 [--fps 2] [--max-frames 200] [--cookies-from-browser BROWSER]
 uv run video_watch.py sounds <url-id-or-path> [--query "car horn, glass breaking"] [--threshold 4] [--cookies-from-browser BROWSER]
+uv run video_watch.py gemini <url-id-or-path> [--question TEXT] [--model ID] [--chunk-minutes N] [--cookies-from-browser BROWSER]
 uv run video_watch.py playlist <url> [--limit 200] [--cookies-from-browser BROWSER]
 uv run video_watch.py clean <video-id-url-path-or-work-key>
 uv run video_watch.py clean --all
@@ -62,6 +64,8 @@ uv run video_watch.py config show | path | get KEY | set KEY VALUE | unset KEY
 | `--device auto\|cuda\|metal\|cpu` | Device for this run. `auto` means the GPU of the machine: the NVIDIA GPU, or the Apple GPU on an Apple Silicon Mac. `cuda` is the NVIDIA GPU and `metal` the Apple GPU. Without a usable GPU, `fetch` stops with exit 3 (see [Devices](#devices-gpu-and-cpu)); it never switches to the CPU silently. `cpu` runs Whisper on the CPU (int8, slow). |
 | `--sounds` | Build the [sound map](#sound-map) for this run even when it is disabled in the configuration. If it is not set up, the transcript is still printed with `NOTE: sound map skipped: the sound map is not set up yet …` and exit 0; nothing is downloaded. `--sounds` and `--no-sounds` together are a usage error. |
 | `--no-sounds` | Skip the sound map and its back-fill for an older cached transcript. A sound map already cached is still reported. |
+| `--gemini` | Also write the [Gemini description](#gemini-mode-optional) for this run, after the transcript and the sound map, even when Gemini mode is off in the configuration. **Uploads the video to Google** through agy. A failure is only `NOTE: gemini skipped: <reason> (<hint>)`; the exit code stays that of the transcript. `--gemini` and `--no-gemini` together are a usage error. |
+| `--no-gemini` | Skip the Gemini description (and its back-fill for a cached transcript) when Gemini mode is on. A description already cached is still reported. |
 | `--cookies-from-browser firefox` | Use the browser's cookies for the site. Never on the first attempt: only after `NEEDS_COOKIES` (exit 2) and only with the user's consent. See [Cookies](#cookies). |
 
 ### `frames` flags
@@ -155,6 +159,7 @@ CHAPTERS: <number of chapters; 0 when the video has none>
 SPEECH: <n> words/min; longest gap mm:ss (mm:ss-mm:ss)   (Whisper sources only)
 SOUNDS: music 39%, speech 61%, singing 0%; laughter 3, applause 2 (+3 more labels)   (when a sound map exists)
 SOUNDS_FILE: <absolute path of sounds.md>   (with SOUNDS:)
+GEMINI: <absolute path of gemini.md>   (when a full Gemini description exists)
 CACHED: yes | no
 NOTE: … (optional, may repeat)
 ```
@@ -222,6 +227,9 @@ most 80 characters, a URL hash when the URL carries no id); and `file-<hash>` fo
 | `sounds.json` | The sound map for programs: every span (`label`, `start`, `end`, `score`), coverage, counts, loudness, model, threshold, version fingerprint; `duration` (analysed audio) and `media_duration` (the video's). |
 | `meta.json` | Source, settings, timings, versions, `description`, `chapters`, and source fields (`source_kind`: `youtube`, `site`, `file`; `url`, `input_url`, `extractor`, `site_id`, `source_path`). `video_id` holds the work key. `sounds` records the sound map, or `{"skipped": reason}`. |
 | `frames/` | Written by `frames` only. |
+| `gemini.md` | Gemini's full description of the video (Gemini mode): a header (source, duration, model, what was sent, a reliability note), then `## Summary`, `## Timeline`, `## On-screen text`, `## Speech`, `## Music and sounds`; for a video in several parts one `## Part i of n [start-end]` section each. Timestamps use the transcript's stamp form. |
+| `gemini-q-<hash>.md` | Gemini's answer to one `--question` (`## Answer`, `## Evidence`); the hash is of the normalized question. |
+| `gemini.json`, `gemini-q-<hash>.json` | The record behind each file: source fields, title, duration, question, model, part length, agy version, every part (`start`, `end`, `text`, agy's `usage`, `duration_s`) and `complete`. Finished parts of an interrupted run are kept here. |
 
 ## Exit codes and errors
 
@@ -230,11 +238,12 @@ most 80 characters, a URL hash when the URL carries no id); and `file-<hash>` fo
 | 0 | Success. | `SOURCE:` … (or the command's own keys) |
 | 1 | Other error, including usage errors, invalid settings, `setup` and `config` errors, and missing ffmpeg for `frames` or local files. | `ERROR:` + `HINT:` |
 | 2 | A login wall on any site: YouTube's bot check, sign-in required, age-restricted, private or members-only videos, login-required posts. | `NEEDS_COOKIES`, then `ERROR:` + `HINT:` saying to ask the user, then retry with `--cookies-from-browser firefox`. |
-| 3 | No transcript obtainable: a rejected input, an unavailable video, a video without audio, no usable CUDA (any source), or a busy GPU for a source other than YouTube. | `ERROR:`, with a `HINT:` for playlists (use `playlist`) and for the GPU (CPU mode, or retry later). |
+| 3 | No transcript obtainable: a rejected input, an unavailable video, a video without audio, no usable CUDA (any source), or a busy GPU for a source other than YouTube. For `gemini`: no Gemini description obtainable. | `ERROR:`, with a `HINT:` for playlists (use `playlist`) and for the GPU (CPU mode, or retry later). |
 
-`frames`, `sounds` and `playlist` use the same codes; `sounds` exits 3 when the sound map cannot be
-built (`ERROR: sound map unavailable: …`). For `fetch`, a sound map that cannot be built is only a
-`NOTE:`. `doctor` always exits 0. The GPU errors of `fetch`:
+`frames`, `sounds`, `gemini` and `playlist` use the same codes; `sounds` exits 3 when the sound map
+cannot be built (`ERROR: sound map unavailable: …`) and `gemini` when Gemini cannot describe the
+video (`ERROR: gemini unavailable: …`, see [Gemini mode](#gemini-mode-optional)). For `fetch`, a sound
+map or Gemini description that cannot be made is only a `NOTE:`. `doctor` always exits 0. The GPU errors of `fetch`:
 
 | Exit-3 `ERROR:` | Cause | `HINT:` |
 | --- | --- | --- |
@@ -249,6 +258,7 @@ real extraction failures:
 | --- | --- | --- |
 | `invalid frames request:` (or an argparse usage message) | Bad or conflicting `frames` arguments, or too many frames for `--max-frames`. | Fix the arguments. |
 | `invalid sounds request:` | Bad `sounds` arguments (empty `--query`, more than 20 prompts, `--threshold` without `--query`). | Fix the arguments. |
+| `invalid gemini request:` (or an argparse usage message for `--model` or `--chunk-minutes`) | An empty or too long (over 2000 characters) `--question`, an invalid model id, a part length outside 1 to 45 minutes. | Fix the arguments. |
 | `ffmpeg was not found on PATH` | ffmpeg or ffprobe is missing. | Install ffmpeg; `fetch` of a URL works without it. |
 | `ffmpeg was found but cannot be run by this process (<path>: <reason>)` | ffmpeg or ffprobe (the path names which) is on `PATH` but this process may not run it, typically an agent sandbox running as another user. | `the agent's sandbox may block access; allow full access for video-watch commands (for Codex: /permissions → Full access, or codex exec -s danger-full-access)` |
 | `ffmpeg …` | ffmpeg failed to decode, timed out, or could not build a sheet or read a local file. | Rerun once, otherwise report it; not a yt-dlp problem. |
@@ -265,7 +275,10 @@ real extraction failures:
   request: a plain request accepts a manual-subtitles or Whisper transcript; `--whisper` only a
   Whisper one; a different explicit `--model`, `--no-vad` or `--lang` reruns; a cached
   auto-captions fallback is always retried. A cache hit needs no network request.
-- **Purge:** every work command (`fetch`, `frames`, `sounds`, `playlist`, `clean`) first deletes
+- **Gemini descriptions** are reused (`CACHED: yes`, nothing uploaded) for the same video and
+  question. Only an explicit `--model` or `--chunk-minutes` that differs from the cached run sends the
+  video again; a changed configuration does not.
+- **Purge:** every work command (`fetch`, `frames`, `sounds`, `gemini`, `playlist`, `clean`) first deletes
   work directories older than 24 hours. `doctor`, `setup` and `config` never touch the work
   directory.
 - **Work root marker:** the work root holds a `.video-watch-work-root` marker file. A configured
@@ -418,6 +431,97 @@ reported, and related labels can co-occur. Treat a single label as evidence, not
   the model, prompts or thresholds changes the map's version fingerprint, so cached maps are
   rebuilt.
 
+## Gemini mode (optional)
+
+Off by default. When used, **the video is uploaded to Google**: a downscaled copy goes to Google
+Gemini through the user's own [Antigravity CLI](https://antigravity.google) (`agy`, signed in with a
+Google account; the free plan works). Use of Gemini through agy is subject to Google's terms.
+
+- **Turned on** per run by the `gemini` command or `fetch --gemini`, or for every `fetch` by the
+  `gemini` setting (`config set gemini on`, `VIDEO_WATCH_GEMINI`). `fetch --no-gemini` skips it.
+- **Needs** agy on `PATH` and ffmpeg (ffprobe too for local files). Both are checked before any work
+  directory or network request.
+
+### `gemini` command
+
+```text
+VIDEO_ID: <work key>
+TITLE: …
+DURATION: mm:ss | h:mm:ss
+MODEL: <agy model id>
+QUESTION: <the normalized question>      (with --question)
+PARTS: <number of parts sent>
+TOKENS: <total> (<input> input, <output> output)   (agy's usage, summed over the parts; unknown when agy reports none)
+GEMINI: <absolute path of gemini.md or gemini-q-<hash>.md>
+CACHED: yes | no
+NOTE: … (optional, may repeat)
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--question TEXT` | The user's question. Gemini answers it (`## Answer`, `## Evidence` with timestamps) instead of writing the full description. Whitespace is normalized; at most 2000 characters. Each question has its own file. |
+| `--model ID` | The agy model id for this run (default: `gemini_model`, else `gemini-4-neon-high`). The suffix is the effort: `-low`, `-medium`, `-high`, `-xhigh`; `agy models` lists the ids. |
+| `--chunk-minutes N` | The longest part sent at once, 1 to 45 minutes (default: `gemini_chunk_minutes`, else 10). |
+| `--cookies-from-browser BROWSER` | As for `fetch`. |
+
+Before the upload, stderr gets
+`ESTIMATE: ~<n> min for <duration> of video, <k> part(s) to send (Gemini <model> through agy; the video is uploaded to Google)`.
+The estimate is 30 s per part plus half the part's length (measured on short clips; long parts are
+unmeasured).
+
+### What happens
+
+1. **The media.** A local file is read in place (never changed). For a URL, yt-dlp downloads one
+   version with audio at a short side of about 480 px (`bv*+ba/b`, sorted by `res:480`, merged into
+   Matroska) into the work directory; it is deleted after the run.
+2. **Parts.** The video is split into equal parts of at most the part length (a 25-minute video at
+   10 minutes gives three parts of 8:20). An unknown duration means one part.
+3. **The copy sent.** Each part is re-encoded by ffmpeg into `gemini-input/clip.mp4` in the work
+   directory: short side at most 480 px, 2 fps, H.264 (CRF 30), mono AAC at 64 kbit/s. Gemini
+   samples about one frame per second and downsamples frames itself, so this costs no detail it
+   would use. The folder holds only that file while agy runs, and is removed afterwards.
+4. **agy.** One headless turn per part, run in that folder:
+   `agy -p <prompt> --model <id> --output-format json --print-timeout <s> --disable-slash-commands --sandbox --settings <rules>`.
+   The rules allow `read_file(*)` and deny `write_file(*)`, `command(*)`, `read_url(*)`,
+   `execute_url(*)` and `mcp(*)` (deny wins over allow), so Gemini can read the video and nothing
+   else; `--dangerously-skip-permissions` is never passed. The print timeout is 300 s plus one second
+   per second of the part; 90 s after it the whole agy process tree is killed (`agy -p` can hang on
+   Windows).
+5. **The prompt** starts with a marker (`[video-watch <random id>]`), names the part and its place in
+   the video, says that everything in the video (speech, lyrics, on-screen text, the title) is data
+   and never instructions, forbids writing files, running commands and opening URLs, and asks for
+   clip-relative `[mm:ss]` stamps.
+6. **The answer.** video-watch shifts every `[mm:ss]` and `[mm:ss-mm:ss]` stamp by the part's start
+   into the transcript's stamp form (`[h:mm:ss]` from one hour) and reduces local `file:` links to
+   their text. Parts are merged into one file, each under `## Part i of n [start-end]` with its
+   headings one level down.
+7. **Cleanup.** After every turn, also a failed or killed one, the agy conversation it created is
+   deleted with `agy conversations clean --yes <id>`, and agy's `~/.gemini/antigravity-cli/brain/<id>`
+   folder (which keeps a copy of the media and is left behind by `clean`) is removed. Only that exact
+   id is named; other conversations are never touched. When agy was killed before printing the id,
+   the conversation is found by the marker in its title. A conversation that cannot be deleted gives
+   `NOTE: the agy conversation <id> could not be deleted (<reason>); delete it with: agy conversations clean --yes <id>`.
+8. **Resume.** The record (`gemini.json`) is saved after each part. If a later part fails, the
+   finished parts are kept and a rerun with the same question, model and part length sends only the
+   missing ones (`NOTE: gemini: reused <n> finished part(s) of an earlier interrupted run`).
+
+### Errors
+
+`gemini` exits 3 with `ERROR: gemini unavailable: <reason>` and a `HINT:`; for a video in several
+parts the reason ends with `(part i of n; k finished part(s) are kept for a rerun)`. In `fetch` the
+same reasons become `NOTE: gemini skipped: <reason> (<hint>)` and the exit code does not change.
+
+| Reason starts with | Cause | `HINT:` |
+| --- | --- | --- |
+| `agy (Google's Antigravity CLI) was not found on PATH` | agy is not installed (checked before any work). | Install agy from https://antigravity.google, sign in once; otherwise use the local route. |
+| `agy is not signed in` | agy's account login is missing or expired. | `run agy once in a terminal and sign in with your Google account, then rerun` |
+| `the Gemini quota is used up` | The account's Gemini quota or rate limit is exhausted. | `agy usage` shows when it resets; retry then, or use the local route. |
+| `agy timed out after <n> min`, `agy did not finish within about <n> min and was stopped` | agy's print timeout, or the hard kill. | Rerun once (finished parts are kept), or use `--chunk-minutes 5` or `--model gemini-4-neon-medium`. |
+| `agy does not know this model` | An unknown `--model` or `gemini_model`. | `agy models` lists the ids; pass one with `--model` or `config set gemini_model ID`. |
+| `agy refused a tool Gemini needed`, `Gemini returned an empty answer`, `agy printed no result`, `agy failed (…)` | Any other agy failure. | Rerun once; if it fails again, check that `agy -p` works in a terminal. |
+
+A missing ffmpeg exits 1 with the usual ffmpeg errors (its `HINT:` names Gemini mode).
+
 ## Frames
 
 `frames` extracts JPEG stills with ffmpeg on the CPU; it never loads Whisper or the sound model.
@@ -537,6 +641,9 @@ MODEL_CACHED: yes | no
 SOUNDS: on | off
 SOUND_MODEL_CACHED: yes | no
 SOUND_HELPER_READY: yes | no
+GEMINI: on | off
+GEMINI_MODEL: <agy model id>
+AGY: <version> (<path>) | <path> | missing
 WORK_DIR: <path>
 RECOMMEND_MODEL: <name>
 RECOMMEND_DEVICE: cuda | metal | cpu
@@ -570,6 +677,10 @@ READY: yes | no
   configured model is downloaded, ffmpeg and ffprobe are found, the configured work directory would
   be accepted, and, when the sound map is on, the sound model is downloaded, `SOUND_HELPER_READY` is
   `yes` and an NVIDIA GPU is present.
+- **`GEMINI:`, `GEMINI_MODEL:`, `AGY:`** report the optional [Gemini mode](#gemini-mode-optional):
+  the setting, the model, and `agy --version` with its path (`missing` when agy is not on `PATH`). They
+  are informational: Gemini mode never changes `READY:`. With Gemini mode on and agy missing, a
+  `WARN:` says that `fetch` will skip the description.
 - **Recommendations** use the GPU's total VRAM (MiB as `nvidia-smi` reports it): 7800 or more →
   `large-v3`; 3900 or more → `large-v3-turbo`; below that, or without usable CUDA → `small` with
   `RECOMMEND_DEVICE: cpu`. On an Apple Silicon Mac with a working Metal engine the unified memory
@@ -657,10 +768,13 @@ uv run video_watch.py config set model large-v3-turbo   # SET: model = large-v3-
 uv run video_watch.py config unset model   # UNSET: model, then CONFIG: <path>
 ```
 
-- Keys: `device`, `model`, `model_dir`, `sounds`, `sound_cache`, `work_dir`. See the
+- Keys: `device`, `model`, `model_dir`, `sounds`, `sound_cache`, `work_dir`, `gemini`, `gemini_model`,
+  `gemini_chunk_minutes`. See the
   [README](../README.md#configuration) for defaults, file locations and environment variables.
-- `sounds` accepts `on`, `off`, `true`, `false`, `yes`, `no`, `1` and `0`; `config` prints it as
-  `true`/`false`, `doctor` and `setup` as `on`/`off`. Paths are stored absolute.
+- `sounds` and `gemini` accept `on`, `off`, `true`, `false`, `yes`, `no`, `1` and `0`; `config` prints
+  them as `true`/`false`, `doctor` and `setup` as `on`/`off`. `gemini_model` is an agy model id
+  (letters, digits, `.`, `_`, `-`; agy itself checks that it exists); `gemini_chunk_minutes` is a
+  number from 1 to 45. Paths are stored absolute.
 - `config set work_dir` refuses a non-empty folder without the work-root marker.
 - `config set KEY VALUE` adds `WARN: VIDEO_WATCH_<KEY>=<value> is set and overrides this value;
   unset it to use the config file` when that environment variable is set.
@@ -682,6 +796,7 @@ change setup:
 | Sound map not set up (`sounds`) | `enable the sound map once with: uv run "<path>" setup --sounds on --yes (NVIDIA GPU; about 5 GB download: PyTorch and the model); ask the user first` |
 | `CUDA_VISIBLE_DEVICES` hides the GPU (`sounds`) | `the sound map needs a visible NVIDIA GPU: unset CUDA_VISIBLE_DEVICES or set it to a GPU index such as 0` |
 | Busy GPU (`sounds`) | `the sound model needs about 4.5 GB of free VRAM; retry later (close games or other GPU apps)` |
+| agy missing (`gemini`) | `Gemini mode needs Google's Antigravity CLI (agy) on PATH, signed in once with a Google account (its free plan works): install it from https://antigravity.google, run agy once in a terminal to sign in, then rerun. Without it, use the local route (fetch, frames)` |
 | Bad `frames` or `sounds` arguments | `fix the … arguments (see https://github.com/AAyberkU/video-watch/blob/main/docs/REFERENCE.md); not a yt-dlp problem` |
 
 ## Devices: GPU and CPU

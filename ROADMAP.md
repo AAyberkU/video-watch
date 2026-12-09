@@ -4,7 +4,7 @@ Where video-watch is and where it could go. Items under "help wanted" are the bi
 are not decided and may never happen. Open an issue before starting large work so we can agree on
 the approach.
 
-## Shipped (0.1.0 and 0.2.0)
+## Shipped (0.1.0 to 0.3.0)
 
 - [x] Transcripts from manual subtitles or local Whisper (`large-v3` by default, other models
       selectable), with a strict source policy and the source always stated.
@@ -23,6 +23,12 @@ the approach.
       see [Apple Silicon engine](docs/DESIGN.md#apple-silicon-engine).
 - [x] **macOS CPU mode verified** on an Apple M5 Pro (`doctor`, `setup`, `fetch` with the small
       model, frames).
+
+## Done, not released yet
+
+- [x] **Optional Gemini mode** (off by default, uploads the video): the `gemini` command and
+      `fetch --gemini` send a downscaled copy to Google Gemini through the user's Antigravity CLI
+      (`agy`) and save its description; see [Gemini mode](docs/DESIGN.md#gemini-mode).
 
 ## Not supported yet: help wanted
 
@@ -63,9 +69,8 @@ None of these are committed. Several are unverified estimates from the
   fewer tokens than sending frames. Engine not chosen.
 - **A unified timeline** file merging transcript lines, sound events and frame stamps, readable by
   time range.
-- **An optional Gemini engine** for motion-heavy questions (sports, dance, gameplay feel), strictly
-  opt-in and clearly labeled as uploading the video. It would break the "nothing leaves your
-  machine" default, so it needs discussion first.
+- **Gemini mode follow-ups:** a combined answer across parts for long videos, a measured time
+  estimate for long parts, and more agy versions verified (tested with agy 1.5.27 on Windows only).
 - **A Codex plugin** (`plugin.json` plus a marketplace file). The portable skill already works in
   Codex; a plugin would add versioned installs.
 - **A Kilo marketplace listing** (a pull request to Kilo's marketplace repository).
