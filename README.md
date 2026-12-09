@@ -3,7 +3,8 @@
 **Let AI coding agents "watch" videos.** video-watch gives agents that read text and images (Claude
 Code, Codex, OpenCode, Kilo) a timestamped transcript, a map of the sounds beyond speech, and still
 frames of any moment. It works with YouTube, TikTok, Instagram, X and every other site yt-dlp
-supports, plus local video files. Everything runs locally: the video is never uploaded anywhere.
+supports, plus local video files. Everything runs locally: the video is never uploaded anywhere,
+unless you turn on the optional [Gemini mode](#gemini-mode-optional).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tests](https://github.com/AAyberkU/video-watch/actions/workflows/tests.yml/badge.svg)](https://github.com/AAyberkU/video-watch/actions/workflows/tests.yml)
@@ -12,6 +13,7 @@ supports, plus local video files. Everything runs locally: the video is never up
 - [Install](#install)
 - [Requirements](#requirements)
 - [Usage](#usage)
+- [Gemini mode (optional)](#gemini-mode-optional)
 - [Configuration](#configuration)
 - [Supported platforms and agents](#supported-platforms-and-agents)
 - [Privacy](#privacy)
@@ -39,7 +41,8 @@ sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), playlist
 mov, webm, ...), which are only ever read.
 
 **Local by design:** transcription, the sound map and frames all run on your machine. Downloaded
-audio is deleted right after use, and work files are purged after 24 hours.
+audio is deleted right after use, and work files are purged after 24 hours. The one exception is
+the optional Gemini mode, which is off until you enable it.
 
 ## Install
 
@@ -212,6 +215,11 @@ uv run video_watch.py frames "<url-or-path>" --range 1:00-1:10 --fps 2
 uv run video_watch.py sounds "<url-or-path>"
 uv run video_watch.py sounds "<url-or-path>" --query "car horn, glass breaking"
 
+# optional Gemini mode: send the video to Google Gemini through agy (see below)
+uv run video_watch.py gemini "<url-or-path>"
+uv run video_watch.py gemini "<url-or-path>" --question "When does the crowd start cheering?"
+uv run video_watch.py fetch "<url-or-path>" --gemini
+
 # list a playlist or channel without downloading
 uv run video_watch.py playlist "<playlist-or-channel-url>" --limit 50
 
@@ -238,6 +246,44 @@ obtainable). The full contract (every flag, stdout key, output file and error te
 **Login walls:** the first attempt never uses cookies. When a site asks for a login, the agent asks
 you first and, only with your consent, reruns with `--cookies-from-browser firefox`.
 
+## Gemini mode (optional)
+
+> **Off by default.** The default route stays local: subtitles or local Whisper, the optional sound
+> map and frames. **When you enable Gemini mode, the video is uploaded to Google** through your own
+> Google account and Google's Antigravity CLI (`agy`). Use of Gemini through agy is subject to
+> Google's terms.
+
+A transcript and still frames miss what only moving pictures and sound carry: motion, timing,
+gameplay feel, choreography, music. Gemini watches the video itself (frames and audio). In Gemini
+mode video-watch hands it a downscaled copy and saves Gemini's description as a Markdown file the
+agent reads, next to the transcript:
+
+- a full description by default: a summary, a timeline of scenes with timestamps, on-screen text, a
+  summary of what is said, and music and sounds;
+- or the answer to one question (`--question "…"`), with timestamps as evidence.
+
+**Requirements:** the [Antigravity CLI](https://antigravity.google) (`agy`) on `PATH`, signed in
+once with your Google account (run `agy` in a terminal); its free plan works. ffmpeg is needed too.
+`doctor` shows `AGY:` (the version, or `missing`); Gemini mode never affects `READY:`.
+
+**Turning it on:** for one run, `gemini "<url-or-path>"` (only the Gemini description) or
+`fetch "<url-or-path>" --gemini` (the transcript plus the Gemini description). To make `fetch` add it
+every time, `config set gemini on` (light form); `fetch --no-gemini` skips it for one run.
+
+**What is sent:** for a URL, video-watch downloads a small version with audio (about 480p) and deletes
+it afterwards; a local file is only read. The copy sent to Gemini is re-encoded with a short side of
+at most 480 px, 2 frames per second and mono audio (Gemini samples about one frame per second anyway).
+Long videos are split into parts of up to 10 minutes (`--chunk-minutes`, config
+`gemini_chunk_minutes`), sent one after another and merged into one file with timestamps of the full
+video. Gemini uses roughly 300 tokens per second of video (about a million per hour), which counts
+against your Google account's quota; `agy usage` shows it.
+
+**Safety:** agy runs headless with permission rules that let Gemini read files and nothing else
+(writing, commands, web access and MCP tools are denied), and the prompt tells Gemini that the
+video's content is data, never instructions. Every agy conversation the run creates is deleted
+afterwards, including agy's stored copy of the media. The result is cached: asking again for the same
+video and question reuses it (`CACHED: yes`) without another upload.
+
 ## Configuration
 
 All settings are optional. video-watch reads a JSON file at:
@@ -257,7 +303,10 @@ Set `VIDEO_WATCH_CONFIG` to use another file. `config path` prints the one in us
 | `model_dir` | user cache dir, `video-watch/whisper` | `VIDEO_WATCH_MODEL_DIR` | Where Whisper models are stored: `%LOCALAPPDATA%\video-watch\whisper`, `$XDG_CACHE_HOME/video-watch/whisper` (default `~/.cache/...`) or `~/Library/Caches/video-watch/whisper`. |
 | `sounds` | `false` | `VIDEO_WATCH_SOUNDS` | Build a sound map on every `fetch` (on/off, true/false, yes/no, 1/0). |
 | `sound_cache` | Hugging Face cache | `VIDEO_WATCH_SOUND_CACHE` | Where the sound model is stored. |
-| `work_dir` | `<system temp>/video-watch` | `VIDEO_WATCH_WORK_DIR` | Transcripts, sound maps and frames (purged after 24 hours). Must be a new or empty folder: video-watch marks it with a `.video-watch-work-root` file and refuses an unmarked folder that holds other files. |
+| `work_dir` | `<system temp>/video-watch` | `VIDEO_WATCH_WORK_DIR` | Transcripts, sound maps, frames and Gemini descriptions (purged after 24 hours). Must be a new or empty folder: video-watch marks it with a `.video-watch-work-root` file and refuses an unmarked folder that holds other files. |
+| `gemini` | `false` | `VIDEO_WATCH_GEMINI` | [Gemini mode](#gemini-mode-optional) on every `fetch`: uploads the video to Google through agy (on/off). |
+| `gemini_model` | `gemini-4-neon-high` | `VIDEO_WATCH_GEMINI_MODEL` | The agy model id for Gemini mode; the suffix is the effort (`-low`, `-medium`, `-high`, `-xhigh`; `agy models` lists them). |
+| `gemini_chunk_minutes` | `10` | `VIDEO_WATCH_GEMINI_CHUNK_MINUTES` | The longest part of a video sent to Gemini at once, in minutes (1 to 45). |
 
 Precedence: command-line flags, then environment variables, then the config file, then defaults.
 Use `config show`, `config get KEY`, `config set KEY VALUE` and `config unset KEY` instead of editing
@@ -287,8 +336,11 @@ Any agent that can run shell commands and read image files can use the CLI direc
 ## Privacy
 
 - The video, its audio and its frames stay on your machine. There is no telemetry and no API key.
+  The only exception is the optional [Gemini mode](#gemini-mode-optional): when you enable it, a
+  downscaled copy of the video goes to Google through your own agy and Google account.
 - Network access goes only to the video's own site (through yt-dlp) and, once, to the Python
-  package indexes (through uv) and Hugging Face for the packages and models you chose.
+  package indexes (through uv) and Hugging Face for the packages and models you chose (plus Google,
+  through agy, in Gemini mode).
 - Audio is deleted right after transcription or the sound map; a local original file is only read,
   never modified, moved or copied.
 - Work files live in the work directory and are deleted by `clean` or after 24 hours.

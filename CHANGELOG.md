@@ -7,6 +7,38 @@ names may still change between minor versions; every such change is listed here.
 
 ## [Unreleased]
 
+### Gemini mode (optional, off by default)
+
+- A second, opt-in route that sends the video itself to Google Gemini through the user's own
+  Antigravity CLI (`agy`, signed in with a Google account; the free plan works) and saves Gemini's
+  description as Markdown in the work directory. **It uploads the video to Google**; the default
+  route stays local and nothing changes unless Gemini mode is used.
+- New command `gemini <url-id-or-path> [--question TEXT] [--model ID] [--chunk-minutes N]`: a full
+  description (summary, timeline of scenes, on-screen text, speech summary, music and sounds) or the
+  answer to one question, with timestamps. stdout: `VIDEO_ID:`, `TITLE:`, `DURATION:`, `MODEL:`,
+  `QUESTION:`, `PARTS:`, `TOKENS:`, `GEMINI:`, `CACHED:`, `NOTE:`. Failures exit 3 with
+  `ERROR: gemini unavailable: …` (agy missing, not signed in, quota used up, timeout, other agy
+  errors) and a `HINT:`; bad arguments exit 1 with `ERROR: invalid gemini request: …`.
+- `fetch --gemini` / `--no-gemini`, and the settings `gemini` (`VIDEO_WATCH_GEMINI`, off by default),
+  `gemini_model` (`gemini-4-neon-high`) and `gemini_chunk_minutes` (10). With Gemini mode on, `fetch`
+  adds `GEMINI: <path>` after the transcript and the sound map (also to a cached transcript); a
+  failure there is only `NOTE: gemini skipped: …` and never changes the exit code. `fetch` lists an
+  existing full description as `GEMINI:` like a cached sound map.
+- The copy sent is downscaled (short side at most 480 px, 2 fps, mono audio); URLs download an
+  about-480p version with audio, deleted after the run; local originals are only read. Long videos go
+  in equal parts of at most 10 minutes, one after another, merged into one file with timestamps of
+  the full video. Finished parts survive a failure, and a rerun sends only the missing ones.
+- agy runs headless with permission rules that allow reading files only (writes, commands, web
+  access and MCP tools denied), never with `--dangerously-skip-permissions`, with a print timeout and
+  a hard kill of its process tree. The prompt says the video's content is data, never instructions.
+  Every agy conversation a run creates is deleted afterwards (`agy conversations clean` plus agy's
+  `brain/<id>` folder, which holds a copy of the media), also after failures.
+- New output files `gemini.md` / `gemini.json` and `gemini-q-<hash>.md` / `.json` per question;
+  cached for the same video and question (`CACHED: yes`), `clean` removes them.
+- `doctor` has new `GEMINI:`, `GEMINI_MODEL:` and `AGY:` lines (informational; `READY:` is unchanged)
+  and warns when Gemini mode is on but agy is missing.
+- Unit tests use a fake agy (`tests/fake_agy.py`), so CI needs no network or account.
+
 ## [0.2.0] - 2026-10-21
 
 ### Apple Silicon
