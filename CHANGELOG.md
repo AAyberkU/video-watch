@@ -7,6 +7,8 @@ names may still change between minor versions; every such change is listed here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Gemini mode (optional, off by default)
 
 - A second, opt-in route that sends the video itself to Google Gemini through the user's own
@@ -164,6 +166,7 @@ version collects that work under a new name and makes it portable.
   per-user ffmpeg and uv installs and has no network).
 - Frame reading in OpenCode and in IDE extensions is not verified yet.
 
-[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/AAyberkU/video-watch/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/AAyberkU/video-watch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/AAyberkU/video-watch/releases/tag/v0.1.0
