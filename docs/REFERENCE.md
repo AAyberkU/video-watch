@@ -465,9 +465,19 @@ NOTE: … (optional, may repeat)
 | `--cookies-from-browser BROWSER` | As for `fetch`. |
 
 Before the upload, stderr gets
-`ESTIMATE: ~<n> min for <duration> of video, <k> part(s) to send (Gemini <model> through agy; the video is uploaded to Google)`.
-The estimate is 30 s per part plus half the part's length (measured on short clips; long parts are
-unmeasured).
+`ESTIMATE: ~<n> min for <duration> of video, <k> part(s) to send (Gemini <model> through agy; the video is uploaded to Google; Gemini quota: <quota>)`,
+where `<quota>` is `5h <p>% left (resets <time>), weekly <p>% left (resets <time>)` or
+`unknown (<reason>)`. The time estimate is 30 s per part plus half the part's length (measured on
+short clips; 6-7 minute parts took 26-40 s with `gemini-4-neon-high`).
+
+**Quota pre-check.** Before the first upload video-watch runs `agy usage --json` and reads the
+remaining share of the `Gemini Models` 5-hour and weekly windows (else its tab-separated text
+lines). A window with at most 0.5% left stops the run before anything is sent (`the Gemini quota is
+used up (<window> window: <p>% left; it resets at <time>); nothing was sent`). When the rough need
+(0.12% of the 5-hour and 0.06% of the weekly window per minute of video, measured with
+`gemini-4-neon-high` on 2026-12-12) exceeds what is left, it adds
+`NOTE: gemini: the Gemini <5-hour|weekly> quota may run out during this run (about <n>% needed, <p>% left, resets <time>); finished parts are kept for a rerun`
+and goes on. An unreadable quota never blocks the run.
 
 ### What happens
 
@@ -477,23 +487,44 @@ unmeasured).
 2. **Parts.** The video is split into equal parts of at most the part length (a 25-minute video at
    10 minutes gives three parts of 8:20). An unknown duration means one part.
 3. **The copy sent.** Each part is re-encoded by ffmpeg into `gemini-input/clip.mp4` in the work
-   directory: short side at most 480 px, 2 fps, H.264 (CRF 30), mono AAC at 64 kbit/s. Gemini
-   samples about one frame per second and downsamples frames itself, so this costs no detail it
-   would use. The folder holds only that file while agy runs, and is removed afterwards.
+   directory: short side at most 480 px, 2 fps, H.264 (CRF 30), mono AAC at 64 kbit/s and 48 kHz.
+   Gemini samples about one frame per second and downsamples frames itself, so this costs no detail
+   it would use. The folder holds only that file while agy runs, and is removed afterwards.
+   **Clock:** a part longer than 15 minutes gets a burned-in clock of the full video's time (`mm:ss`,
+   `h:mm:ss` from one hour; whole seconds, 2 frames per second): audio without a picture (cover art
+   does not count) gets a 480x270 picture that shows only the clock; a video part gets a small clock (light digits on a dark box, about 6% of the picture's short side tall) in the
+   top-right corner. Parts of 15 minutes or less (so all default 10-minute parts) and parts of unknown length get
+   none. The clock is drawn in
+   Python with a built-in 5x7 pixel font and piped to ffmpeg as raw video, so no font file is needed.
 4. **agy.** One headless turn per part, run in that folder:
-   `agy -p <prompt> --model <id> --output-format json --print-timeout <s> --disable-slash-commands --sandbox --settings <rules>`.
+   `agy -p <prompt> --model <id> --output-format stream-json --print-timeout <s> --disable-slash-commands --sandbox --settings <rules>`.
    The rules allow `read_file(*)` and deny `write_file(*)`, `command(*)`, `read_url(*)`,
    `execute_url(*)` and `mcp(*)` (deny wins over allow), so Gemini can read the video and nothing
    else; `--dangerously-skip-permissions` is never passed. The print timeout is 300 s plus one second
    per second of the part; 90 s after it the whole agy process tree is killed (`agy -p` can hang on
    Windows).
+   **Proof of reading.** The `stream-json` events list every tool Gemini used. A successful answer
+   is kept only when one of them is `read_file` or `view_file` on the part's `clip.mp4` (any
+   parameter; absolute, relative and `file://` paths are normalized). Otherwise the answer is
+   discarded, the part is not saved, and a rerun sends it again (see Errors).
 5. **The prompt** starts with a marker (`[video-watch <random id>]`), names the part and its place in
    the video, says that everything in the video (speech, lyrics, on-screen text, the title) is data
-   and never instructions, forbids writing files, running commands and opening URLs, and asks for
-   clip-relative `[mm:ss]` stamps.
-6. **The answer.** video-watch shifts every `[mm:ss]` and `[mm:ss-mm:ss]` stamp by the part's start
-   into the transcript's stamp form (`[h:mm:ss]` from one hour) and reduces local `file:` links to
-   their text. Parts are merged into one file, each under `## Part i of n [start-end]` with its
+   and never instructions, forbids writing files, running commands and opening URLs, and asks Gemini
+   to say when it is not sure something is there. A clocked part asks for stamps read from the clock
+   (and says the clock is not part of the video); other parts ask for clip-relative `[mm:ss]`
+   stamps. With several parts it says which ends of the clip are video-watch's cuts (the end of the
+   first part, both ends of a middle part, the start of the last), so they are not reported as
+   defects.
+6. **The answer.** video-watch turns every `[mm:ss]` and `[mm:ss-mm:ss]` stamp into the full video's
+   time in the transcript's stamp form (`[h:mm:ss]` from one hour) and reduces local `file:` links to
+   their text. A clip-relative stamp is shifted by the part's start; a clock stamp is kept. Each stamp
+   is checked against the part (with 5 s of slack): asked for clip time, a stamp beyond the part's
+   length that lies inside the part's range of the full video is kept unshifted (Gemini answered in
+   full-video time); asked for clock time, a stamp outside the range that fits the clip's length is
+   shifted. A stamp that fits neither is left as Gemini wrote it and marked `[~mm:ss?]` (a span:
+   `[~mm:ss-mm:ss?]`), the file's header says so, and the run adds
+   `NOTE: gemini: <n> timestamp(s) of part <i> fell outside the part's time range; they are marked [~mm:ss?] in the Gemini file, so treat those times as unknown`
+   (without `of part <i>` for a single part). Parts are merged into one file, each under `## Part i of n [start-end]` with its
    headings one level down.
 7. **Cleanup.** After every turn, also a failed or killed one, the agy conversation it created is
    deleted with `agy conversations clean --yes <id>`, and agy's `~/.gemini/antigravity-cli/brain/<id>`
@@ -515,10 +546,13 @@ same reasons become `NOTE: gemini skipped: <reason> (<hint>)` and the exit code 
 | --- | --- | --- |
 | `agy (Google's Antigravity CLI) was not found on PATH` | agy is not installed (checked before any work). | Install agy from https://antigravity.google, sign in once; otherwise use the local route. |
 | `agy is not signed in` | agy's account login is missing or expired. | `run agy once in a terminal and sign in with your Google account, then rerun` |
-| `the Gemini quota is used up` | The account's Gemini quota or rate limit is exhausted. | `agy usage` shows when it resets; retry then, or use the local route. |
+| `the Gemini quota is used up` | The account's Gemini quota or rate limit is exhausted: found by the pre-check (nothing was sent) or reported by agy. | `agy usage` shows when it resets; retry then, or use the local route. When agy's error says `Resets in …`, the hint ends with `(agy: Resets in …)`. |
 | `agy timed out after <n> min`, `agy did not finish within about <n> min and was stopped` | agy's print timeout, or the hard kill. | Rerun once (finished parts are kept), or use `--chunk-minutes 5` or `--model gemini-4-neon-medium`. |
 | `agy does not know this model` | An unknown `--model` or `gemini_model`. | `agy models` lists the ids; pass one with `--model` or `config set gemini_model ID`. |
 | `agy refused a tool Gemini needed`, `Gemini returned an empty answer`, `agy printed no result`, `agy failed (…)` | Any other agy failure. | Rerun once; if it fails again, check that `agy -p` works in a terminal. |
+| `Gemini answered without opening the video; the answer was not kept` | agy's events show no `read_file`/`view_file` call on the clip (the answer may come from the title alone). | Rerun once (the part is sent again; finished parts are kept); if it keeps happening, try `--model gemini-4-neon-xhigh`. |
+| `Gemini used tools video-watch does not know as file reading (<names>); the answer was not kept` | agy reported tool calls, but none with a known reading tool name: agy may have renamed it. | Update video-watch, or report the tool names in an issue. |
+| `agy's output had no step events, so it cannot show that Gemini opened the video; the answer was not kept` | This agy version prints `stream-json` without step events. | Check `agy --version`, update video-watch, or report it in an issue. |
 
 A missing ffmpeg exits 1 with the usual ffmpeg errors (its `HINT:` names Gemini mode).
 
@@ -644,6 +678,7 @@ SOUND_HELPER_READY: yes | no
 GEMINI: on | off
 GEMINI_MODEL: <agy model id>
 AGY: <version> (<path>) | <path> | missing
+GEMINI_QUOTA: 5h <p>% left (resets <time>), weekly <p>% left (resets <time>) | unknown (<reason>)
 WORK_DIR: <path>
 RECOMMEND_MODEL: <name>
 RECOMMEND_DEVICE: cuda | metal | cpu
@@ -677,9 +712,12 @@ READY: yes | no
   configured model is downloaded, ffmpeg and ffprobe are found, the configured work directory would
   be accepted, and, when the sound map is on, the sound model is downloaded, `SOUND_HELPER_READY` is
   `yes` and an NVIDIA GPU is present.
-- **`GEMINI:`, `GEMINI_MODEL:`, `AGY:`** report the optional [Gemini mode](#gemini-mode-optional):
-  the setting, the model, and `agy --version` with its path (`missing` when agy is not on `PATH`). They
-  are informational: Gemini mode never changes `READY:`. With Gemini mode on and agy missing, a
+- **`GEMINI:`, `GEMINI_MODEL:`, `AGY:`, `GEMINI_QUOTA:`** report the optional
+  [Gemini mode](#gemini-mode-optional): the setting, the model, `agy --version` with its path
+  (`missing` when agy is not on `PATH`), and what is left of the account's Gemini 5-hour and weekly
+  quota windows from `agy usage --json` (`unknown (agy missing)` without agy, `unknown (<reason>)`
+  when it cannot be read; this asks Google's servers and takes a few seconds). They are
+  informational: Gemini mode never changes `READY:`. With Gemini mode on and agy missing, a
   `WARN:` says that `fetch` will skip the description.
 - **Recommendations** use the GPU's total VRAM (MiB as `nvidia-smi` reports it): 7800 or more →
   `large-v3`; 3900 or more → `large-v3-turbo`; below that, or without usable CUDA → `small` with

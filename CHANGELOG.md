@@ -7,6 +7,47 @@ names may still change between minor versions; every such change is listed here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Gemini mode: evidence and timing
+
+- **Proof of reading.** agy now runs with `--output-format stream-json`, and a part's answer is kept
+  only when agy's step events show that Gemini opened the clip with `read_file` or `view_file`
+  (absolute, relative and `file://` paths are normalized). An answer written without opening it
+  is discarded, not saved, and sent again on the next run, with new `ERROR: gemini unavailable:`
+  reasons (`Gemini answered without opening the video; the answer was not kept`; `Gemini used tools
+  video-watch does not know as file reading (…)`; `agy's output had no step events, …`) and their
+  `HINT:`s. In `fetch` they are `NOTE: gemini skipped: …` as before.
+- **Burned-in clock.** Parts longer than 15 minutes (only when `--chunk-minutes` is raised above
+  15) carry a clock of the full video's time: audio without a picture gets it as its only picture,
+  video a small clock in the top-right corner. Measured on 2026-12-12, plain timestamps did not drift
+  up to 14 minutes and the clock doubled audio tokens, so default parts stay clock-free;
+  Gemini reads its timestamps from the clock. Drawn with a built-in pixel font (no font file or
+  `drawtext` needed). `gemini.md`'s header says when a clock was used.
+- **Stamp range check.** A stamp that falls outside its part is no longer shifted blindly: one in
+  the part's range of the full video is kept, one that fits neither the clip nor the part is left as
+  written and marked `[~mm:ss?]`, with a new
+  `NOTE: gemini: <n> timestamp(s) [of part <i>] fell outside the part's time range; …`.
+- **Prompt rules** (prompt version 2, so cached Gemini files are rebuilt on the next request): with
+  several parts, Gemini is told which ends of the clip are video-watch's cuts and not to report them
+  as defects; and to say when it is not sure something is there.
+- **Quota pre-check.** Before sending, `agy usage --json` is read: a used-up 5-hour or weekly window
+  stops the run before any upload (`the Gemini quota is used up (<window> window: …); nothing was
+  sent`), and a `NOTE: gemini: the Gemini <window> quota may run out during this run …` warns when
+  the rough estimate exceeds what is left. `ESTIMATE:` on stderr ends with the quota. A quota error
+  from agy that says `Resets in …` adds it to the `HINT:`.
+- `doctor` has a new `GEMINI_QUOTA:` line after `AGY:` (what is left of the Gemini quota, or
+  `unknown (<reason>)`).
+- The audio sent to Gemini is AAC at 48 kHz (ffmpeg's AAC encoder can loop forever on some low
+  sample rates).
+- The skill lists what Gemini cannot be trusted with (small text and single characters, events of a
+  few frames, smoothness, loudness, short sound effects, cut seams, exact wording) with the local
+  alternative for each, and asks agents to check visual details with `frames --at` before stating
+  them, reporting the rest as "Gemini says, not checked". `docs/DESIGN.md` has the measured limits
+  and a before/after synthetic test.
+- Credit: the proof of reading, the clock (and its digit shapes), the cut-boundary rule, the quota
+  reading and the measured limits are adapted from the kulak-goz pack of AvenoxBeyin (MIT).
+
 ## [0.3.0] - 2026-12-09
 
 ### Gemini mode (optional, off by default)
@@ -166,7 +207,8 @@ version collects that work under a new name and makes it portable.
   per-user ffmpeg and uv installs and has no network).
 - Frame reading in OpenCode and in IDE extensions is not verified yet.
 
-[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/AAyberkU/video-watch/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/AAyberkU/video-watch/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/AAyberkU/video-watch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/AAyberkU/video-watch/releases/tag/v0.1.0

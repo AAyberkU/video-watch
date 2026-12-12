@@ -4,7 +4,7 @@ Where video-watch is and where it could go. Items under "help wanted" are the bi
 are not decided and may never happen. Open an issue before starting large work so we can agree on
 the approach.
 
-## Shipped (0.1.0 to 0.3.0)
+## Shipped (0.1.0 to 0.4.0)
 
 - [x] Transcripts from manual subtitles or local Whisper (`large-v3` by default, other models
       selectable), with a strict source policy and the source always stated.

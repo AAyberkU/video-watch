@@ -264,7 +264,8 @@ agent reads, next to the transcript:
 
 **Requirements:** the [Antigravity CLI](https://antigravity.google) (`agy`) on `PATH`, signed in
 once with your Google account (run `agy` in a terminal); its free plan works. ffmpeg is needed too.
-`doctor` shows `AGY:` (the version, or `missing`); Gemini mode never affects `READY:`.
+`doctor` shows `AGY:` (the version, or `missing`) and `GEMINI_QUOTA:` (what is left of your Gemini
+quota); Gemini mode never affects `READY:`.
 
 **Turning it on:** for one run, `gemini "<url-or-path>"` (only the Gemini description) or
 `fetch "<url-or-path>" --gemini` (the transcript plus the Gemini description). To make `fetch` add it
@@ -275,8 +276,17 @@ it afterwards; a local file is only read. The copy sent to Gemini is re-encoded 
 at most 480 px, 2 frames per second and mono audio (Gemini samples about one frame per second anyway).
 Long videos are split into parts of up to 10 minutes (`--chunk-minutes`, config
 `gemini_chunk_minutes`), sent one after another and merged into one file with timestamps of the full
-video. Gemini uses roughly 300 tokens per second of video (about a million per hour), which counts
-against your Google account's quota; `agy usage` shows it.
+video. Parts longer than 15 minutes (only when the part length is raised above the default) get a
+burned-in clock of the full video's time (the whole picture for audio, a small top-right box for video), and Gemini reads
+its timestamps from it. Gemini uses roughly 150 tokens per second of video or audio (about half a
+million per hour), which counts against your Google account's quota; `agy usage` shows it, and
+video-watch checks it before sending: a used-up quota stops the run before any upload.
+
+**Evidence:** a part counts only when agy's event stream shows that Gemini actually opened the clip;
+an answer written without opening it (for example from the title alone) is discarded and sent again
+on the next run. Gemini's file is a set of claims: the skill tells agents to check visual details
+with frames before stating them as fact, and lists what Gemini is unreliable at (small text, events
+of a few frames, loudness, short sound effects; measurements in [docs/DESIGN.md](docs/DESIGN.md)).
 
 **Safety:** agy runs headless with permission rules that let Gemini read files and nothing else
 (writing, commands, web access and MCP tools are denied), and the prompt tells Gemini that the
