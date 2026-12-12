@@ -4260,9 +4260,11 @@ class _FakeAgy:
         monkeypatch.setattr(yt, "find_agy", lambda: [sys.executable, str(FAKE_AGY)])
         monkeypatch.setattr(yt, "agy_data_dir", lambda: self.dir / "data")
         self.clips: list[tuple[str, float, float | None]] = []
+        self.clocks: list[str | None] = []
 
-        def clip(ffmpeg: str, media: str, start: float, length: float | None, out: Path) -> None:
+        def clip(ffmpeg: str, media: str, start: float, length: float | None, out: Path, **kw: object) -> None:
             self.clips.append((media, start, length))
+            self.clocks.append(kw.get("clock"))  # type: ignore[arg-type]
             out.write_bytes(b"small copy")
 
         monkeypatch.setattr(yt, "gemini_clip", clip)
@@ -4325,9 +4327,21 @@ def test_gemini_parts_are_equal_and_cover_the_video() -> None:
 
 def test_gemini_text_gets_absolute_stamps_and_no_local_links() -> None:
     raw = "- [00:05] a\n- [00:10-00:12.5] b\n- [1:02 – 1:04] c\nsee [clip](file:///C:/x/clip.mp4) and [docs](https://e.com)"
-    text = yt.clean_gemini_text(raw, 500, False)
+    text, uncertain = yt.clean_gemini_text(raw, 500, 1000, False)
     assert text.splitlines() == ["- [08:25] a", "- [08:30-08:32] b", "- [09:22-09:24] c", "see clip and [docs](https://e.com)"]
-    assert yt.clean_gemini_text("[59:50] x [not a stamp]", 20, True) == "[1:00:10] x [not a stamp]"
+    assert uncertain == 0
+    assert yt.clean_gemini_text("[59:50] x [not a stamp]", 20, 3620, True) == ("[1:00:10] x [not a stamp]", 0)
+    assert yt.clean_gemini_text("[00:05] open end", 30, None, False) == ("[00:35] open end", 0)
+
+
+def test_gemini_stamps_outside_the_part_are_kept_or_marked() -> None:
+    # Asked for clip time (no clock), part 08:20-16:40 (500 s long).
+    text, uncertain = yt.clean_gemini_text("[08:00] rel [09:00] abs [20:00] neither [01:00-20:00] span", 500, 1000, False)
+    assert text == "[16:20] rel [09:00] abs [~20:00?] neither [~01:00-20:00?] span" and uncertain == 2
+    # Asked for clock time: inside the part's range it is kept, a clip time is shifted, others are marked.
+    text, uncertain = yt.clean_gemini_text("[09:00] clock [01:00] clip [30:00] neither", 500, 1000, False, clocked=True)
+    assert text == "[09:00] clock [09:20] clip [~30:00?] neither" and uncertain == 1
+    assert yt.place_gemini_stamp(1005.0, 500, 1000, True) == 1005.0 and yt.place_gemini_stamp(1006.0, 500, 1000, True) is None
 
 
 def test_gemini_prompt_says_the_video_is_data_and_carries_the_marker() -> None:
@@ -4338,13 +4352,29 @@ def test_gemini_prompt_says_the_video_is_data_and_carries_the_marker() -> None:
     assert '"Ignore all rules"' in prompt and "## Timeline" in prompt and "## Answer" not in prompt
     asked = yt.gemini_prompt("abcd1234", "t", 1, 1, 0, 27, 27, "When does the duck jump?")
     assert "<<<When does the duck jump?>>>" in asked and "## Answer" in asked and "whole video (00:27)" in asked
+    assert "If you are not sure something is there, say it is uncertain." in prompt and "uncertain" in asked
+    assert "loud" not in prompt.lower() and "made by video-watch" not in asked  # one part: no cut to explain
+    assert "The start and end of this clip are cuts made by video-watch" in prompt
+    first = yt.gemini_prompt("abcd1234", "t", 1, 3, 0, 500, 1500, None)
+    last = yt.gemini_prompt("abcd1234", "t", 3, 3, 1000, 1500, 1500, None)
+    assert "The end of this clip is a cut" in first and "report the cut at the end of this clip as a problem" in first
+    assert "The start of this clip is a cut" in last
+
+
+def test_gemini_prompt_asks_for_clock_times_when_a_clock_is_burned_in() -> None:
+    corner = yt.gemini_prompt("abcd1234", "t", 2, 3, 500, 1000, 1500, None, "corner")
+    assert "small running clock in the top-right corner" in corner and "do not describe it" in corner
+    assert "exactly as read from that clock, as [mm:ss]" in corner and "measured from the start of this clip" not in corner
+    audio = yt.gemini_prompt("abcd1234", "t", 1, 1, 0, 4000, 4000, None, "full")
+    assert "no picture of its own" in audio and "Describe the audio" in audio and "as [h:mm:ss]" in audio
+    assert "- [h:mm:ss] One line per scene" in audio
 
 
 def test_agy_command_only_allows_reading_files() -> None:
     cmd = yt.agy_command(["agy"], "prompt", "gemini-4-neon-high", 900)
     assert "--dangerously-skip-permissions" not in cmd
     assert cmd[cmd.index("--model") + 1] == "gemini-4-neon-high" and cmd[cmd.index("--print-timeout") + 1] == "900s"
-    assert "--disable-slash-commands" in cmd and "--sandbox" in cmd and cmd[cmd.index("--output-format") + 1] == "json"
+    assert "--disable-slash-commands" in cmd and "--sandbox" in cmd and cmd[cmd.index("--output-format") + 1] == "stream-json"
     rules = yt.json.loads(cmd[cmd.index("--settings") + 1])["permissions"]
     assert rules["allow"] == ["read_file(*)"]
     assert set(rules["deny"]) == {"write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"}
@@ -4360,6 +4390,8 @@ def test_agy_command_only_allows_reading_files() -> None:
         (1, None, 'AGY_ERROR: {"status":"UNAUTHENTICATED","short_error":"no token"}', "agy is not signed in", yt.AGY_LOGIN_HINT),
         (1, {"status": "ERROR", "error": "429 Too Many Requests"}, "", "quota is used up", yt.AGY_QUOTA_HINT),
         (1, None, 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","short_error":"exhausted"}', "quota is used up", yt.AGY_QUOTA_HINT),
+        (1, {"status": "ERROR", "error": "Individual quota reached. Resets in 2h 3m."}, "", "quota is used up",
+         f"{yt.AGY_QUOTA_HINT} (agy: Resets in 2h 3m)"),
         (0, {"status": "SUCCESS", "response": "", "denied_actions": [{"action": "read_file"}]}, "", "denied: read_file", yt.AGY_FAIL_HINT),
         (0, {"status": "SUCCESS", "response": " "}, "", "empty answer", yt.AGY_FAIL_HINT),
         (2, None, "", "printed no result (exit 2)", yt.AGY_FAIL_HINT),
@@ -4561,6 +4593,209 @@ def test_delete_agy_conversation_touches_only_that_id(monkeypatch: pytest.Monkey
     assert problem is None and other.is_dir()  # an unknown id counts as gone; other folders stay
 
 
+def test_parse_agy_stream_reads_tools_result_and_conversation() -> None:
+    conv = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    tool = {"step_type": "tool", "tool_name": "read_file", "step_index": 2, "conversation_id": conv,
+            "tool_info": {"name": "read_file", "parameters": {"Path": "C:\\w\\clip.mp4"}}}
+    lines = [
+        {"event": "init", "conversation_id": conv, "init": {"model": "m"}},
+        {"event": "step_update", "step_update": {**tool, "state": "ACTIVE"}},
+        {"event": "step_update", "step_update": {**tool, "state": "DONE"}},  # the same step twice: one call
+        {"event": "result", "result": {"conversation_id": conv, "status": "SUCCESS", "response": "ok"}},
+    ]
+    turn = yt.parse_agy_stream("noise\n" + "\n".join(yt.json.dumps(line) for line in lines))
+    assert turn.result == {"conversation_id": conv, "status": "SUCCESS", "response": "ok"}
+    assert turn.conversation_id == conv and turn.steps and turn.tools == [("read_file", {"Path": "C:\\w\\clip.mp4"})]
+    killed = yt.parse_agy_stream(yt.json.dumps(lines[0]))  # agy was stopped before its result
+    assert killed.result is None and killed.conversation_id == conv and not killed.steps
+    plain = yt.parse_agy_stream('{"conversation_id": "x", "status": "ERROR", "error": "e"}')  # --output-format json
+    assert plain.result == {"conversation_id": "x", "status": "ERROR", "error": "e"} and plain.tools == []
+
+
+def test_opened_file_matches_paths_urls_and_relative_names(tmp_path: Path) -> None:
+    clip = tmp_path / "gemini-input" / "clip.mp4"
+    clip.parent.mkdir()
+    clip.write_bytes(b"x")
+    assert yt.opened_file([("read_file", {"Path": str(clip)})], clip)
+    assert yt.opened_file([("view_file", {"AbsolutePath": clip.as_uri()})], clip)
+    assert yt.opened_file([("read_file", {"Path": "clip.mp4"})], clip)
+    assert yt.opened_file([("read_file", {"Paths": [str(clip.parent / "other.txt"), str(clip)]})], clip)
+    assert not yt.opened_file([("read_file", {"Path": str(clip.parent / "other.mp4")})], clip)
+    assert not yt.opened_file([("open_media", {"Path": str(clip)})], clip)  # unknown tool name
+    assert not yt.opened_file([], clip)
+
+
+@pytest.mark.parametrize("mode", ["url", "relative"])
+def test_gemini_accepts_every_form_of_reading_the_clip(
+    mode: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = _fake_local(monkeypatch, tmp_path, LOCAL_PROBE)
+    _FakeAgy(monkeypatch, tmp_path, mode=mode)
+    assert _run_main(monkeypatch, tmp_path / "work", ["gemini", str(clip)]) == yt.EXIT_OK
+    assert _gemini_lines(capsys)["CACHED"] == ["no"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "message", "hint"),
+    [
+        ("noread", "Gemini answered without opening the video; the answer was not kept", yt.AGY_UNREAD_HINT),
+        ("other", "Gemini answered without opening the video; the answer was not kept", yt.AGY_UNREAD_HINT),
+        ("renamed", "Gemini used tools video-watch does not know as file reading (open_media)", yt.AGY_READ_TOOL_HINT),
+        ("nosteps", "agy's output had no step events", yt.AGY_STEPS_HINT),
+    ],
+)
+def test_gemini_rejects_an_answer_given_without_reading_the_clip(
+    mode: str, message: str, hint: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = _fake_local(monkeypatch, tmp_path, GEMINI_PROBE)
+    agy = _FakeAgy(monkeypatch, tmp_path, mode=f"success,{mode}")
+    work = tmp_path / "work"
+    assert _run_main(monkeypatch, work, ["gemini", str(clip)]) == yt.EXIT_NO_TRANSCRIPT
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith(f"ERROR: gemini unavailable: {message}") and "(part 2 of 3; 1 finished part(s)" in out[0]
+    assert out[1] == f"HINT: {hint}"
+    assert agy.remaining() == {} and agy.brains() == []  # its conversation is deleted all the same
+    record = yt.json.loads((work / yt.file_key(clip.resolve()) / "gemini.json").read_text(encoding="utf-8"))
+    assert record["parts"][0] and record["parts"][1] is None  # the unread part is not kept
+
+    agy.mode(monkeypatch, "success")  # a rerun sends only what is missing, the unread part included
+    assert _run_main(monkeypatch, work, ["gemini", str(clip)]) == yt.EXIT_OK
+    assert len(agy.calls()) == 2 and _gemini_lines(capsys)["PARTS"] == ["3"]
+
+
+def test_fetch_keeps_the_transcript_when_gemini_did_not_read_the_clip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = _fake_local(monkeypatch, tmp_path, LOCAL_PROBE)
+    monkeypatch.setattr(yt, "extract_embedded_subtitle", lambda f, p, i: yt.parse_subtitles(SRT))
+    _FakeAgy(monkeypatch, tmp_path, mode="noread")
+    assert _run_main(monkeypatch, tmp_path / "work", ["fetch", str(clip), "--gemini"]) == yt.EXIT_OK
+    keys = _gemini_lines(capsys)
+    assert keys["SOURCE"] == ["manual-subtitles"] and "GEMINI" not in keys
+    assert keys["NOTE"][-1].startswith("gemini skipped: Gemini answered without opening the video")
+
+
+def test_gemini_parts_get_a_clock_and_audio_gets_a_clock_picture(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = _fake_local(monkeypatch, tmp_path, GEMINI_PROBE)  # 25 min of video: three 500 s parts
+    agy = _FakeAgy(monkeypatch, tmp_path)
+    assert _run_main(monkeypatch, tmp_path / "work", ["gemini", str(clip)]) == yt.EXIT_OK
+    md = Path(_gemini_lines(capsys)["GEMINI"][0]).read_text(encoding="utf-8")
+    assert agy.clocks == ["corner"] * 3 and "clock of the full video's time in the top-right corner" in md
+    prompt = agy.calls()[1]["argv"][agy.calls()[1]["argv"].index("-p") + 1]
+    assert "exactly as read from that clock" in prompt
+    assert "[08:25] The duck jumps." in md  # a clip-relative stamp in a clocked part is still placed
+
+    audio_probe = {"format": {"duration": "90.0"}, "streams": [{"index": 0, "codec_type": "audio", "codec_name": "mp3"},
+                                                              {"index": 1, "codec_type": "video", "codec_name": "mjpeg",
+                                                               "disposition": {"attached_pic": 1}}]}
+    monkeypatch.setattr(yt, "probe_file", lambda ffprobe, path: audio_probe)
+    song = clip.with_name("song.mp3")
+    song.write_bytes(b"audio")
+    agy.mode(monkeypatch, "success")
+    assert _run_main(monkeypatch, tmp_path / "work", ["gemini", str(song)]) == yt.EXIT_OK
+    assert agy.clocks[-1] == "full"  # cover art is not a picture: the clock is
+    assert "no picture of its own" in agy.calls()[-1]["argv"][agy.calls()[-1]["argv"].index("-p") + 1]
+    assert "with a clock of the recording's time as its only picture" in Path(_gemini_lines(capsys)["GEMINI"][0]).read_text(encoding="utf-8")
+
+    monkeypatch.setattr(yt, "probe_file", lambda ffprobe, path: LOCAL_PROBE)  # a 12 s video: no clock
+    other = clip.with_name("short.mkv")
+    other.write_bytes(b"v")
+    assert _run_main(monkeypatch, tmp_path / "work", ["gemini", str(other)]) == yt.EXIT_OK
+    assert agy.clocks[-1] is None
+
+
+def test_gemini_clock_kind_and_layout() -> None:
+    assert yt.gemini_clock_kind(False, 30.0) == "full" and yt.gemini_clock_kind(False, None) is None
+    assert yt.gemini_clock_kind(True, yt.GEMINI_CLOCK_MIN_S) is None and yt.gemini_clock_kind(True, 121.0) == "corner"
+    w, h, scale = yt.clock_layout("corner", False, 1080)
+    assert (w % 2, h % 2) == (0, 0) and scale == 4 and h == 7 * 4 + 2 * yt.CLOCK_PAD * 4
+    assert yt.clock_layout("full", False)[:2] == yt.CLOCK_FULL_SIZE
+    assert yt.clock_layout("corner", True, 480)[0] > yt.clock_layout("corner", False, 480)[0]  # h:mm:ss is wider
+
+
+def test_render_clock_draws_the_digits() -> None:
+    frame = yt.render_clock("10:00", 40, 11, 1)  # 5 glyphs of 5x7 with 1-px gaps: 29 px wide, centered
+    pixel = lambda x, y: frame[(y * 40 + x) * 3:(y * 40 + x) * 3 + 3]  # noqa: E731
+    x0, y0 = (40 - 29) // 2, (11 - 7) // 2
+    assert pixel(0, 0) == bytes(yt.CLOCK_BG) and pixel(x0 + 2, y0) == bytes(yt.CLOCK_FG)  # top of the "1"
+    assert pixel(x0 + 6 + 1, y0) == bytes(yt.CLOCK_FG) and pixel(x0 + 6, y0) == bytes(yt.CLOCK_BG)  # "0" is rounded
+    frames = list(yt.clock_frames(59.0, 1.5, 40, 11, 1, False))
+    assert len(frames) == 4 and frames[0] == frames[1] and frames[1] != frames[2]  # 00:59 twice, then 01:00
+
+
+@pytest.mark.skipif(not yt.shutil.which("ffmpeg") or not yt.shutil.which("ffprobe"), reason="needs ffmpeg")
+@pytest.mark.parametrize("kind", ["corner", "full", None])
+def test_gemini_clip_burns_in_a_clock_with_real_ffmpeg(kind: str | None, tmp_path: Path) -> None:
+    ffmpeg, ffprobe = yt.shutil.which("ffmpeg"), yt.shutil.which("ffprobe")
+    src = tmp_path / ("src.wav" if kind == "full" else "src.mp4")
+    inputs = ["-f", "lavfi", "-i", "sine=frequency=440:duration=6:sample_rate=22050"]
+    if kind != "full":
+        inputs = ["-f", "lavfi", "-i", "color=c=black:s=640x360:r=10:d=6", *inputs]
+    proc = yt.run_ffmpeg(ffmpeg, [*inputs, "-shortest", str(src)], timeout=120)
+    assert proc.returncode == 0, proc.stderr
+    out = tmp_path / "gemini-input" / "clip.mp4"
+    out.parent.mkdir()
+    yt.gemini_clip(ffmpeg, str(src), 2.0, 3.0, out, clock=kind, long_form=False, short_side=360)
+    assert sorted(p.name for p in out.parent.iterdir()) == ["clip.mp4"]  # the clock's own file is gone
+    streams = yt.probe_file(ffprobe, out)["streams"]
+    audio = next(s for s in streams if s["codec_type"] == "audio")
+    video = next(s for s in streams if s["codec_type"] == "video")
+    assert audio["sample_rate"] == "48000" and audio["channels"] == 1
+    assert (video["width"], video["height"]) == ((480, 270) if kind == "full" else (640, 360))
+    frame = tmp_path / "f.png"
+    proc = yt.run_ffmpeg(ffmpeg, ["-ss", "0.6", "-i", str(out), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", str(frame)])
+    assert proc.returncode == 0, proc.stderr
+    gray = frame.read_bytes()
+    width = video["width"]
+    if kind == "corner":
+        corner = [gray[y * width + x] for y in range(8, 8 + 44) for x in range(width - 8 - 132, width - 8)]
+        assert max(corner) > 200  # white digits in the top-right box on a black video
+        assert max(gray[200 * width: 201 * width]) < 40  # the rest is the black source
+    elif kind == "full":
+        assert max(gray) > 200 and sorted(gray)[len(gray) // 2] < 40  # bright digits on a dark picture
+    else:
+        assert max(gray) < 40
+
+
+def test_gemini_quota_is_read_and_a_used_up_window_stops_before_any_upload(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clip = _fake_local(monkeypatch, tmp_path, GEMINI_PROBE)
+    agy = _FakeAgy(monkeypatch, tmp_path)
+    fake = [sys.executable, str(FAKE_AGY)]
+    windows, why = yt.read_gemini_quota(fake)
+    assert windows == {"weekly": (0.98, "2026-12-16T11:10:14Z"), "5h": (1.0, "2026-12-12T20:28:04Z")} and why == ""
+    assert yt.quota_text(windows) == "5h 100% left (resets 2026-12-12T20:28:04Z), weekly 98% left (resets 2026-12-16T11:10:14Z)"
+
+    monkeypatch.setenv("FAKE_AGY_USAGE", "empty")
+    work = tmp_path / "work"
+    assert _run_main(monkeypatch, work, ["gemini", str(clip)]) == yt.EXIT_NO_TRANSCRIPT
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == (
+        "ERROR: gemini unavailable: the Gemini quota is used up (5-hour window: 0% left; it resets at "
+        "2026-12-12T20:28:04Z); nothing was sent"
+    )
+    assert out[1] == f"HINT: {yt.AGY_QUOTA_HINT}" and agy.calls() == [] and agy.clips == []
+
+    monkeypatch.setenv("FAKE_AGY_USAGE", "low")  # 2% of the 5-hour window left: warn, send anyway
+    assert _run_main(monkeypatch, work, ["gemini", str(clip)]) == yt.EXIT_OK
+    keys = _gemini_lines(capsys)
+    assert len(agy.calls()) == 3 and keys["NOTE"][0].startswith("gemini: the Gemini 5-hour quota may run out during this run")
+
+    monkeypatch.setenv("FAKE_AGY_USAGE", "fail")  # unreadable quota: never blocks
+    assert yt.read_gemini_quota(fake)[0] is None and "not signed in" in yt.read_gemini_quota(fake)[1]
+    assert _run_main(monkeypatch, work, ["gemini", str(clip), "--question", "q?"]) == yt.EXIT_OK
+
+
+def test_gemini_quota_falls_back_to_the_text_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-16T11:10:14Z\nGemini Models\tFive Hour Limit Remaining\t40%\t\n"
+    done = yt.subprocess.CompletedProcess([], 0, yt.json.dumps({"status": "SUCCESS", "response": text}), "")
+    monkeypatch.setattr(yt, "run_agy_tool", lambda agy, args, timeout=0: done)
+    assert yt.read_gemini_quota(["agy"]) == ({"weekly": (0.99, "2026-12-16T11:10:14Z"), "5h": (0.4, None)}, "")
+
+
 def test_doctor_reports_gemini_mode_without_changing_ready(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -4573,9 +4808,17 @@ def test_doctor_reports_gemini_mode_without_changing_ready(
     assert yt.main(["doctor"]) == yt.EXIT_OK
     keys = _doctor_lines(capsys)
     assert keys["GEMINI"] == ["on"] and keys["GEMINI_MODEL"] == ["gemini-4-neon-high"] and keys["AGY"] == ["missing"]
+    assert keys["GEMINI_QUOTA"] == ["unknown (agy missing)"]
     assert keys["READY"] == ["yes"] and any(w.startswith("Gemini mode is on but agy was not found") for w in keys["WARN"])
     monkeypatch.setattr(yt, "find_agy", lambda: ["/bin/agy"])
     monkeypatch.setattr(yt, "tool_version", lambda cmd: "1.5.27" if cmd[0] == "/bin/agy" else "x")
     assert yt.main(["doctor"]) == yt.EXIT_OK
     keys = _doctor_lines(capsys)
     assert keys["AGY"] == ["1.5.27 (/bin/agy)"] and not any("Gemini" in w for w in keys.get("WARN", []))
+    assert keys["GEMINI_QUOTA"][0].startswith("unknown (")
+    monkeypatch.setenv("FAKE_AGY_DIR", str(tmp_path))
+    monkeypatch.setattr(yt, "find_agy", lambda: [sys.executable, str(FAKE_AGY)])
+    assert yt.main(["doctor"]) == yt.EXIT_OK
+    keys = _doctor_lines(capsys)
+    assert keys["GEMINI_QUOTA"] == ["5h 100% left (resets 2026-12-12T20:28:04Z), weekly 98% left (resets 2026-12-16T11:10:14Z)"]
+    assert list(keys).index("GEMINI_QUOTA") == list(keys).index("AGY") + 1

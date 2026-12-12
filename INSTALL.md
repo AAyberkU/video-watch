@@ -135,7 +135,7 @@ It always exits 0 and prints `KEY: value` lines. What they mean:
 | `ENGINE:` | What `DEVICE:` means on this machine: faster-whisper on CUDA or on the CPU, or mlx-whisper on the Apple GPU. |
 | `MODEL_CACHED:`, `SOUND_MODEL_CACHED:` | Whether the models are already downloaded. |
 | `SOUND_HELPER_READY:` | Whether `setup --sounds on` has prepared the sound map's PyTorch environment. `no` until that setup ran once, also on machines that already have the sound model. |
-| `GEMINI:`, `GEMINI_MODEL:`, `AGY:` | The optional Gemini mode (off by default; it uploads videos to Google) and whether Google's Antigravity CLI (`agy`) is installed. Informational only: not part of the install, and never part of `READY:`. |
+| `GEMINI:`, `GEMINI_MODEL:`, `AGY:`, `GEMINI_QUOTA:` | The optional Gemini mode (off by default; it uploads videos to Google), whether Google's Antigravity CLI (`agy`) is installed, and what is left of its Gemini quota. Informational only: not part of the install, and never part of `READY:`. |
 | `RECOMMEND_MODEL:`, `RECOMMEND_DEVICE:`, `RECOMMEND_SOUNDS:` | What the tool suggests for this machine; `RECOMMEND_SOUNDS:` gives its reason in brackets. |
 | `WARN:` | Something to tell the user (for example a missing model, low disk space or tight GPU memory). |
 | `READY:` | `yes` when transcription can run now: a usable device, the model downloaded, ffmpeg and ffprobe found and runnable, an acceptable work folder, and (if the sound map is on) the sound model downloaded, `SOUND_HELPER_READY: yes` and an NVIDIA GPU present. `no` is normal before step 7. |

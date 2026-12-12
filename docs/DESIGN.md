@@ -313,11 +313,13 @@ watches the video itself. Gemini mode is that second route, strictly opt-in.
   AAC. Gemini samples about one frame per second and downsamples frames itself, so the token cost is
   the same while the upload, and agy's stored copy, shrink (a 26 s, 18.6 MB 1080p trailer became a
   0.5 MB clip). URLs download one about-480p version with audio, never the full-resolution video.
-- **Parts:** Gemini takes roughly 300 tokens per second of video (about a million per hour), so long
-  videos are split into equal parts of at most 10 minutes (configurable), sent one after another.
-  Gemini is asked for clip-relative `[mm:ss]` stamps, and video-watch shifts them to the full video's
-  time: models add offsets unreliably, a regular expression does not. Finished parts are saved after
-  each part, so a quota or timeout failure late in a long video does not waste the parts before it.
+- **Parts:** long videos are split into equal parts of at most 10 minutes (configurable), sent one
+  after another. The copy costs about 130-160 tokens per second of video (measured 2026-12-12: 12
+  minutes of 480p video took 90-114k tokens; the earlier assumption was 300 per second), so a part
+  stays far below the context window. Gemini is asked for clip-relative `[mm:ss]` stamps, and
+  video-watch shifts them to the full video's time: models add offsets unreliably, a regular
+  expression does not. Finished parts are saved after each part, so a quota or timeout failure late
+  in a long video does not waste the parts before it.
 - **Read-only agy:** headless agy auto-approves tools in its default mode (measured with agy 1.5.27:
   without any flags a prompt could create a file and run a command). `--mode plan` blocked writes
   but also denied reading the video headlessly, even with an allow rule. What works is permission
@@ -340,8 +342,96 @@ watches the video itself. Gemini mode is that second route, strictly opt-in.
   timeout that kills the whole process tree (the sound helper's Job Object and process-group code).
 - **Measured** (agy 1.5.27, Windows, `gemini-4-neon-high`): a 26 s 1080p trailer, 42 s end to end,
   18.5k tokens; a 19 s YouTube video, 26 s for the turn; an 80 s file in two 40 s parts, 18 s per
-  part, 33.7k tokens. Long parts are unmeasured; the time estimate (30 s per part plus half the
-  video's length) is deliberately generous.
+  part, 33.7k tokens. On 2026-12-12 (agy 1.5.30) 6-7 minute parts took 26-44 s each and single
+  12-14 minute parts 27-50 s; the time estimate (30 s per part plus half the video's length) is
+  deliberately generous.
+- **Proof of reading (0.4):** an answer that never opened the clip can still look right: the
+  prompt carries the title, and a model may write a plausible description from it. agy's
+  `--output-format stream-json` prints every step; a tool step names the tool and its parameters
+  (agy 1.5.30: `step_type: tool`, `tool_name: read_file`, `tool_info.parameters.Path` with the
+  absolute path). A part is kept only when a `read_file` or `view_file` step names the clip (paths,
+  relative names and `file://` URLs normalized); otherwise it fails, is not saved, and is sent again
+  on the next run. This is detection after the fact, not a sandbox (the permission rules above are
+  the sandbox). It depends on agy's tool names, so an answer whose steps show only unknown tool
+  names, or no step events at all, fails with a hint that names the cause instead of silently
+  passing or silently failing every part. The same stream gives the conversation id in its first
+  event, so a turn that had to be killed can be deleted by id. The idea comes from the kulak-goz
+  pack of [AvenoxBeyin](#credits-avenoxbeyin).
+- **Burned-in clock (0.4):** kulak-goz measured Gemini's own timestamps on plain long audio drifting
+  by tens of seconds at 20 minutes, while an on-screen clock was read to within about 0.2 s. So a
+  part carries a clock of the full video's time when the timing is most at risk: audio without a
+  picture always gets a 480x270 picture that is only the clock, and a video part longer than
+  2 minutes gets a small top-right clock (digits about 6% of the short side tall, light on dark).
+  Gemini is asked to read every stamp from it and told that the clock is not part of the video. The
+  frames are drawn in Python with a 5x7 pixel font (digits and colon) and piped to ffmpeg as raw
+  video at 2 fps, so no font file or `drawtext` build is needed on any platform; a label shows the
+  floored second, like transcript stamps. Short video parts stay clean, since a corner clock covers
+  part of the picture. Measured cost: on our synthetic test (below) the clock changed neither hits
+  nor timing (both were already right), and it roughly doubled the tokens of audio (a picture track
+  is billed like video), while video cost did not change. It stays as insurance for long parts and
+  other agy versions; `GEMINI_CLOCK_MIN_S` is the one constant to change.
+- **Stamp range check (0.4):** a stamp is checked against its part with 5 s of slack. Asked for
+  clip time, a stamp beyond the part's length that lies inside the part's range of the full video
+  means Gemini answered in full-video time (it knows the range from the prompt), and shifting it
+  would double it, so it is kept. Asked for clock time, a stamp that only fits the clip's length is
+  shifted. Anything else is left as written and marked `[~mm:ss?]` with a `NOTE:`, never silently
+  moved.
+- **Prompt rules (0.4, prompt version 2):** with several parts, the prompt says which ends of the
+  clip are video-watch's cuts; without it, Gemini reports "the audio starts mid-word" at every
+  artificial boundary (kulak-goz observed this). It also asks Gemini to say when it is not sure
+  something is there. kulak-goz also forbids judging loudness and smoothness; that rule is
+  deliberately left out, because a full description should still mention what it hears, and the
+  skill's do-not-trust table covers loudness instead.
+- **Quota pre-check (0.4):** `agy usage --json` reports the remaining share of the Gemini 5-hour and
+  weekly windows (agy 1.5.30: `command.data.groups[]` named `Gemini Models`, buckets with `window`
+  `5h`/`weekly`, `remaining_fraction`, `reset_time`; the same as tab-separated text in `response`).
+  A used-up window stops the run before any upload, instead of failing after the first part's
+  upload and encode. The run's need is estimated from the synthetic test below (104 minutes of 480p
+  video and audio used 9.8% of the 5-hour and 4.0% of the weekly window on one account, so 0.12% and
+  0.06% per minute, rounded up); when it exceeds what is left, a `NOTE:` warns and the run goes on, because the estimate is rough and
+  finished parts are kept. An unreadable quota never blocks. `doctor` shows the same reading as
+  `GEMINI_QUOTA:`. Stricter local policies (for example "no new Gemini work above 70% used") belong
+  to the caller, not to video-watch.
+- **What Gemini can and cannot be trusted with.** kulak-goz measured Gemini 4 Neon High through agy
+  on 2026-12-02 (136 blind calls, their `SINIRLAR.md`; single model, small samples, as they say):
+
+  | Task | Result | Verdict |
+  | --- | --- | --- |
+  | Second-scale defects in a draft (blank frame, leftover window, typo, covering overlay) | 7 of 7 frame-checked findings real | Trust, verify with a frame |
+  | Retakes and false starts that Whisper swallowed | 3 of 4 | Useful, not a "none left" guarantee |
+  | Match to a house style, missing logo | 2/2 with the style in the prompt, 0/2 without | Put the style in the question |
+  | On-screen text | Readable at 16 px and up in 1080p; single letters and digits can be wrong | Verify from a frame |
+  | Transition position / type | 28/28 / 24/28 | Helpful |
+  | Music level | Differences under 10 dB at chance | Do not trust; measure |
+  | Short sound effects | 3 of 24 heard | Do not trust |
+  | Cut-seam cleanliness | 6 of 14 bad cuts found, 10 false alarms | Do not trust |
+  | Events of 1-10 frames | Chance at normal speed | Do not trust; scan frames |
+  | Stutter, smoothness, animation pace | Missed a 5 fps stutter | Do not trust |
+  | Timestamps in long plain audio | Under 1 s to 75 s; +7 s at 300 s; 18-88 s at 19-21 min | Use a clock |
+  | Clock video | 300 s: 8/8 beeps, 0.2 s error; 19 min: 11/12 beeps, 0.15 s error | The standard route |
+
+  Our copy has a 480 px short side instead of their 1080p, so their 16 px text threshold becomes
+  about 36 px in a 1080p source. The skill turns the "do not trust" rows into a table with the local
+  alternative for each, and asks agents to check visual details with `frames --at` before stating
+  them, reporting the rest as "Gemini says, not checked".
+- **Synthetic test (2026-12-12, agy 1.5.30, `gemini-4-neon-high`, Windows).** A dev-only script
+  (not shipped) built known-answer material with ffmpeg: 14 minutes of pink noise and a 120 Hz hum
+  with 12 beeps (1 kHz, 0.15 s) at seeded times, and 12 minutes of a dark 640x360 screen with 10
+  full-screen yellow cards (2 s each) showing codes like `P-1066`. Each went through
+  `gemini --question` (list every beep / every card with its time); hits needed a stamp within 3 s
+  (cards: of the 2 s on screen). Errors include the stamp form's flooring to whole seconds.
+
+  | Run | Beeps (12) | Beep time error, mean / max | Cards (10) | Card time error | Tokens (beeps / cards) |
+  | --- | --- | --- | --- | --- | --- |
+  | 0.3.0, 10-min parts (2 parts each) | 12, 0 false | 0.35 / 0.7 s | 10 right, 0 misread, 0 false | 0.0 s | 58k / 114k |
+  | 0.3.0, one 14- / 12-min part | 12, 0 false | 0.35 / 0.7 s | 10 right, 0 misread, 0 false | 0.0 s | 44k / 90k |
+  | 0.4, 10-min parts, clock | 12, 0 false | 0.35 / 0.7 s | 10 right, 0 misread, 0 false | 0.0 s | 111k / 94k |
+  | 0.4, one 14- / 12-min part, clock | 12, 0 false | 0.35 / 0.7 s | 10 right, 0 misread, 0 false | 0.0 s | 98k / 81k |
+
+  With this agy version plain timestamps did not drift at 12-14 minutes, unlike kulak-goz's
+  measurement of plain audio (Gemini described our audio-only clip as having "an on-screen running
+  timestamp display", so agy itself seems to render audio with a timer now). Each run read every
+  part (the proof of reading passed on real agy output).
 - **Alternatives:** the Gemini API (a key to store, billing, and a second way to authenticate);
   Gemini as the transcript source (its quotes are summaries and its stamps approximate, while the
   transcript must be exact and its source stated); sending every frame as images to the agent
@@ -523,3 +613,12 @@ watches the video itself. Gemini mode is that second route, strictly opt-in.
 | Speech emotion recognition | Near chance on natural and non-English speech. |
 | Audio-language models for the sound timeline | 10–15x worse at multi-label tagging than a sound-event model, 10–36 GB of VRAM. |
 | PE-A-Frame large | No measurable gain for 2.6x the size. |
+
+## Credits: AvenoxBeyin
+
+The proof of reading, the burned-in clock (including the 5x7 digit shapes and the 48 kHz AAC
+setting), the cut-boundary and "say when you are not sure" prompt rules, the quota reading and the
+measured limits in [Gemini mode](#gemini-mode) are adapted from the `extras/kulak-goz` pack of
+AvenoxBeyin (MIT licence, Copyright (c) 2026 Avenox), read at commit `005388b`. The 5x7 digit
+shapes in `video_watch.py` are taken from it unchanged; everything else was rewritten, and the
+prompts were adapted to video-watch's Markdown output.
