@@ -4681,10 +4681,15 @@ def test_gemini_parts_get_a_clock_and_audio_gets_a_clock_picture(
     clip = _fake_local(monkeypatch, tmp_path, GEMINI_PROBE)  # 25 min of video: three 500 s parts
     agy = _FakeAgy(monkeypatch, tmp_path)
     assert _run_main(monkeypatch, tmp_path / "work", ["gemini", str(clip)]) == yt.EXIT_OK
+    _gemini_lines(capsys)
+    assert agy.clocks == [None] * 3  # default 10-minute parts are below GEMINI_CLOCK_MIN_S: no clock
+
+    monkeypatch.setattr(yt, "GEMINI_CLOCK_MIN_S", 60.0)  # the clocked path, with a low threshold
+    assert _run_main(monkeypatch, tmp_path / "work2", ["gemini", str(clip)]) == yt.EXIT_OK
     md = Path(_gemini_lines(capsys)["GEMINI"][0]).read_text(encoding="utf-8")
-    assert agy.clocks == ["corner"] * 3 and "clock of the full video's time in the top-right corner" in md
-    prompt = agy.calls()[1]["argv"][agy.calls()[1]["argv"].index("-p") + 1]
-    assert "exactly as read from that clock" in prompt
+    assert agy.clocks[-3:] == ["corner"] * 3 and "clock of the full video's time in the top-right corner" in md
+    prompts = [c["argv"][c["argv"].index("-p") + 1] for c in agy.calls() if "-p" in c["argv"]]
+    assert "exactly as read from that clock" in prompts[-3]
     assert "[08:25] The duck jumps." in md  # a clip-relative stamp in a clocked part is still placed
 
     audio_probe = {"format": {"duration": "90.0"}, "streams": [{"index": 0, "codec_type": "audio", "codec_name": "mp3"},
@@ -4707,8 +4712,10 @@ def test_gemini_parts_get_a_clock_and_audio_gets_a_clock_picture(
 
 
 def test_gemini_clock_kind_and_layout() -> None:
-    assert yt.gemini_clock_kind(False, 30.0) == "full" and yt.gemini_clock_kind(False, None) is None
-    assert yt.gemini_clock_kind(True, yt.GEMINI_CLOCK_MIN_S) is None and yt.gemini_clock_kind(True, 121.0) == "corner"
+    long = yt.GEMINI_CLOCK_MIN_S + 1
+    assert yt.gemini_clock_kind(False, long) == "full" and yt.gemini_clock_kind(False, None) is None
+    assert yt.gemini_clock_kind(False, 30.0) is None and yt.gemini_clock_kind(False, yt.GEMINI_CLOCK_MIN_S) is None
+    assert yt.gemini_clock_kind(True, yt.GEMINI_CLOCK_MIN_S) is None and yt.gemini_clock_kind(True, long) == "corner"
     w, h, scale = yt.clock_layout("corner", False, 1080)
     assert (w % 2, h % 2) == (0, 0) and scale == 4 and h == 7 * 4 + 2 * yt.CLOCK_PAD * 4
     assert yt.clock_layout("full", False)[:2] == yt.CLOCK_FULL_SIZE

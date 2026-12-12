@@ -359,17 +359,18 @@ watches the video itself. Gemini mode is that second route, strictly opt-in.
   pack of [AvenoxBeyin](#credits-avenoxbeyin).
 - **Burned-in clock (0.4):** kulak-goz measured Gemini's own timestamps on plain long audio drifting
   by tens of seconds at 20 minutes, while an on-screen clock was read to within about 0.2 s. So a
-  part carries a clock of the full video's time when the timing is most at risk: audio without a
-  picture always gets a 480x270 picture that is only the clock, and a video part longer than
-  2 minutes gets a small top-right clock (digits about 6% of the short side tall, light on dark).
+  part longer than 15 minutes (`GEMINI_CLOCK_MIN_S`) carries a clock of the full video's time:
+  audio without a picture gets a 480x270 picture that is only the clock, and a video part gets a
+  small top-right clock (digits about 6% of the short side tall, light on dark).
   Gemini is asked to read every stamp from it and told that the clock is not part of the video. The
   frames are drawn in Python with a 5x7 pixel font (digits and colon) and piped to ffmpeg as raw
   video at 2 fps, so no font file or `drawtext` build is needed on any platform; a label shows the
   floored second, like transcript stamps. Short video parts stay clean, since a corner clock covers
   part of the picture. Measured cost: on our synthetic test (below) the clock changed neither hits
   nor timing (both were already right), and it roughly doubled the tokens of audio (a picture track
-  is billed like video), while video cost did not change. It stays as insurance for long parts and
-  other agy versions; `GEMINI_CLOCK_MIN_S` is the one constant to change.
+  is billed like video), while video cost did not change. So the threshold sits above the default
+  10-minute parts: the clock is insurance for longer parts (`--chunk-minutes` above 15) and other
+  agy versions; `GEMINI_CLOCK_MIN_S` is the one constant to change.
 - **Stamp range check (0.4):** a stamp is checked against its part with 5 s of slack. Asked for
   clip time, a stamp beyond the part's length that lies inside the part's range of the full video
   means Gemini answered in full-video time (it knows the range from the prompt), and shifting it

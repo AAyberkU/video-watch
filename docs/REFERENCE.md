@@ -490,11 +490,11 @@ and goes on. An unreadable quota never blocks the run.
    directory: short side at most 480 px, 2 fps, H.264 (CRF 30), mono AAC at 64 kbit/s and 48 kHz.
    Gemini samples about one frame per second and downsamples frames itself, so this costs no detail
    it would use. The folder holds only that file while agy runs, and is removed afterwards.
-   **Clock:** a part gets a burned-in clock of the full video's time (`mm:ss`, `h:mm:ss` from one
-   hour; whole seconds, 2 frames per second): audio without a picture (cover art does not count)
-   always gets a 480x270 picture that shows only the clock; a video part longer than 2 minutes gets
-   a small clock (light digits on a dark box, about 6% of the picture's short side tall) in the
-   top-right corner. Short video parts and parts of unknown length get none. The clock is drawn in
+   **Clock:** a part longer than 15 minutes gets a burned-in clock of the full video's time (`mm:ss`,
+   `h:mm:ss` from one hour; whole seconds, 2 frames per second): audio without a picture (cover art
+   does not count) gets a 480x270 picture that shows only the clock; a video part gets a small clock (light digits on a dark box, about 6% of the picture's short side tall) in the
+   top-right corner. Parts of 15 minutes or less (so all default 10-minute parts) and parts of unknown length get
+   none. The clock is drawn in
    Python with a built-in 5x7 pixel font and piped to ffmpeg as raw video, so no font file is needed.
 4. **agy.** One headless turn per part, run in that folder:
    `agy -p <prompt> --model <id> --output-format stream-json --print-timeout <s> --disable-slash-commands --sandbox --settings <rules>`.

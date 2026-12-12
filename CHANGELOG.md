@@ -7,6 +7,8 @@ names may still change between minor versions; every such change is listed here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Gemini mode: evidence and timing
 
 - **Proof of reading.** agy now runs with `--output-format stream-json`, and a part's answer is kept
@@ -16,8 +18,10 @@ names may still change between minor versions; every such change is listed here.
   reasons (`Gemini answered without opening the video; the answer was not kept`; `Gemini used tools
   video-watch does not know as file reading (…)`; `agy's output had no step events, …`) and their
   `HINT:`s. In `fetch` they are `NOTE: gemini skipped: …` as before.
-- **Burned-in clock.** Audio without a picture is sent with a clock of the recording's time as its
-  only picture, and video parts longer than 2 minutes get a small clock in the top-right corner;
+- **Burned-in clock.** Parts longer than 15 minutes (only when `--chunk-minutes` is raised above
+  15) carry a clock of the full video's time: audio without a picture gets it as its only picture,
+  video a small clock in the top-right corner. Measured on 2026-12-12, plain timestamps did not drift
+  up to 14 minutes and the clock doubled audio tokens, so default parts stay clock-free;
   Gemini reads its timestamps from the clock. Drawn with a built-in pixel font (no font file or
   `drawtext` needed). `gemini.md`'s header says when a clock was used.
 - **Stamp range check.** A stamp that falls outside its part is no longer shifted blindly: one in
@@ -203,7 +207,8 @@ version collects that work under a new name and makes it portable.
   per-user ffmpeg and uv installs and has no network).
 - Frame reading in OpenCode and in IDE extensions is not verified yet.
 
-[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/AAyberkU/video-watch/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/AAyberkU/video-watch/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/AAyberkU/video-watch/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/AAyberkU/video-watch/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/AAyberkU/video-watch/releases/tag/v0.1.0

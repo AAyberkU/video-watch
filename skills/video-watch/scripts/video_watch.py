@@ -492,9 +492,11 @@ GEMINI_CRF = 30
 GEMINI_INPUT_DIR = "gemini-input"  # agy's workspace: holds only the current part, nothing else
 GEMINI_CLIP_NAME = "clip.mp4"
 GEMINI_QUESTION_MAX = 2000
-# Video parts longer than this carry a burned-in clock of the full video's time (audio-only parts
-# always do): Gemini's own timestamps drift on long material. See docs/DESIGN.md#gemini-mode.
-GEMINI_CLOCK_MIN_S = 120.0
+# Parts longer than this carry a burned-in clock of the full video's time: Gemini's own timestamps
+# drift on long material (kulak-goz: tens of seconds at 20 min), but our 2026-12-12 test showed no
+# drift up to 14 min and the clock doubles audio tokens, so default 10-minute parts get none.
+# See docs/DESIGN.md#gemini-mode.
+GEMINI_CLOCK_MIN_S = 900.0
 # A stamp is taken as Gemini's answer in the frame it was asked for when it lies within this many
 # seconds of the part; otherwise it is checked against the other frame, then marked uncertain.
 GEMINI_STAMP_SLACK_S = 5.0
@@ -4428,13 +4430,11 @@ def encode_clock(ffmpeg: str, out: Path, start: float, length: float, kind: str,
 
 
 def gemini_clock_kind(has_video: bool, length: float | None) -> str | None:
-    """Which clock a part gets: `full` (the whole picture) for audio without video, `corner` for
-    video parts longer than GEMINI_CLOCK_MIN_S, none for short video parts or unknown length."""
-    if not length:
+    """Which clock a part longer than GEMINI_CLOCK_MIN_S gets: `full` (the whole picture) for audio
+    without video, `corner` for video. Shorter parts and parts of unknown length get none."""
+    if not length or length <= GEMINI_CLOCK_MIN_S:
         return None
-    if not has_video:
-        return "full"
-    return "corner" if length > GEMINI_CLOCK_MIN_S else None
+    return "corner" if has_video else "full"
 
 
 def gemini_scale_filter() -> str:

@@ -276,8 +276,8 @@ it afterwards; a local file is only read. The copy sent to Gemini is re-encoded 
 at most 480 px, 2 frames per second and mono audio (Gemini samples about one frame per second anyway).
 Long videos are split into parts of up to 10 minutes (`--chunk-minutes`, config
 `gemini_chunk_minutes`), sent one after another and merged into one file with timestamps of the full
-video. Audio without a picture, and video parts longer than 2 minutes, get a burned-in clock of the
-full video's time (the whole picture for audio, a small top-right box for video), and Gemini reads
+video. Parts longer than 15 minutes (only when the part length is raised above the default) get a
+burned-in clock of the full video's time (the whole picture for audio, a small top-right box for video), and Gemini reads
 its timestamps from it. Gemini uses roughly 150 tokens per second of video or audio (about half a
 million per hour), which counts against your Google account's quota; `agy usage` shows it, and
 video-watch checks it before sending: a used-up quota stops the run before any upload.

@@ -160,7 +160,7 @@ uv run "<skill-dir>/scripts/video_watch.py" gemini "<url-or-path>" --question "<
 - **Proof of reading:** a part counts only when agy shows that Gemini opened the clip; an answer
   written without opening it (for example from the title alone) is discarded, not saved, and sent
   again on the next run. Follow the `HINT:`.
-- **Clock:** parts of audio without a picture, and video parts longer than 2 minutes, carry a
+- **Clock:** parts longer than 15 minutes (only when `--chunk-minutes` is raised above 15) carry a
   burned-in clock of the full video's time, and Gemini reads its timestamps from it. A stamp that
   falls outside its part is marked `[~mm:ss?]` (with a `NOTE:`): treat that time as unknown.
 - `--model ID` picks another agy model (`gemini-4-neon-medium` is faster, `-xhigh` more thorough);
